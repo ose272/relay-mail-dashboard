@@ -1,6 +1,7 @@
 import {readCustomerCookie,customerSession} from './_lib/customer-auth.js';
 import {customerWorkspace} from './_lib/customer-workspace.js';
 import { readSessionCookie, verifySession } from './_lib/auth.js';
+import {isLegacyAdminRequest,legacyAdminRequest} from './_lib/legacy-admin.js';
 
 const publicPaths = new Set(['/login', '/login.html', '/login.js', '/styles.css', '/favicon.ico', '/track/open','/signup','/signup.html','/signin','/signin.html','/welcome','/welcome.html','/api/auth/config','/api/auth/signup','/api/auth/signin','/api/auth/session','/api/auth/signout']);
 const publicAssetPattern = /\.(?:css|js|mjs|map|ico|svg|png|jpe?g|webp|avif|woff2?|ttf)$/i;
@@ -14,6 +15,8 @@ function jsonResponse(status, error) {
 
 export async function onRequest({ request, env, next }) {
   const url = new URL(request.url);
+  if(isLegacyAdminRequest(request))return legacyAdminRequest({request,env,next});
+  if(url.pathname.startsWith('/relay-admin'))return new Response('Not found.',{status:404});
   // The public product homepage is separate from the authenticated dashboard.
   if(url.pathname==='/')return next();
   // OAuth endpoints validate the customer session themselves. Owner cookies never authorize them.

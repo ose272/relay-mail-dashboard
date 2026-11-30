@@ -11,6 +11,7 @@
     "/customer-auth.js",
     "/login.js",
     "/styles.css",
-    "/favicon.ico"
+    "/favicon.ico",
+    "/relay-admin/assets/*"
   ]
 }

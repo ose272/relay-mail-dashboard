@@ -11,3 +11,4 @@ for(const destination of ['public/sendar','.pages-release/sendar']){
  await rm(target,{recursive:true,force:true});await mkdir(target,{recursive:true});await cp(path.join(frontend,'dist'),target,{recursive:true});
 }
 console.log('Sendar live-data interface staged at /sendar/.');
+await import('./build-legacy-admin.mjs');
