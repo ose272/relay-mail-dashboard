@@ -9,7 +9,7 @@ import {rebalanceCampaign} from '../../src/rebalance.mjs';
 import {mergeConversation} from '../../src/conversations.mjs';
 import {sendFailureHealth,smtpRetryMinutes} from '../../src/send-health.mjs';
 import {recordBounceReports} from '../../src/bounces.mjs';
-import { meteredD1, allowBudgetRead, requestUsageBudgets, readUsageDay } from '../_lib/usage-budget.js';
+import { meteredD1, allowBudgetRead, requestUsageBudgets, readUsageDay, readUsageHistory, paidWriteBudget, PAID_ROLLING_WRITE_BUDGET } from '../_lib/usage-budget.js';
 import { selectReadyDelivery, claimReadyDeliverySql, seedSenderQueue } from '../../src/ready-senders.mjs';
 import { SEND_CONCURRENCY } from '../../src/send-limits.mjs';
 import { expireStaleDeliveriesSql } from '../../src/send-selection.mjs';
@@ -1916,15 +1916,19 @@ export async function onRequest(context) {
    if(/daily row read limit/i.test(String(error?.message||'')))return jsonResponse(503,{error:'Cloudflare D1 daily read quota is exhausted. It resets at 1:00 AM Africa/Lagos.',code:'D1_READ_LIMIT',resetAt});
    return jsonResponse(503,{error:'Database usage could not be checked. Retry shortly; sending remains safely held.',code:'APP_USAGE_UNAVAILABLE'});
  }
- const budgets=requestUsageBudgets(env,request.method,url.pathname);
- const usageSnapshot={day,resetAt,tier:env.APP_USAGE_TIER==='paid'?'paid':'free',reads:Number(initial.rows_read||0),writes:Number(initial.rows_written||0),readLimit:budgets.reads,writeLimit:budgets.writes,sendingHeld:initial.rows_read>=budgets.reads||initial.rows_written>=budgets.writes};
+ let budgets=requestUsageBudgets(env,request.method,url.pathname),rollingWrites=null;
+ if(env.APP_USAGE_TIER==='paid'){
+   try{const history=await readUsageHistory(env.DB,day);budgets=paidWriteBudget(budgets,history);rollingWrites=history.rows_written+Number(initial.rows_written||0);}
+   catch{return jsonResponse(503,{error:'Database usage could not be checked. Retry shortly; sending remains safely held.',code:'APP_USAGE_UNAVAILABLE'});}
+ }
+ const usageSnapshot={day,resetAt,tier:env.APP_USAGE_TIER==='paid'?'paid':'free',reads:Number(initial.rows_read||0),writes:Number(initial.rows_written||0),readLimit:budgets.reads,writeLimit:budgets.writes,rolling31DayWrites:rollingWrites,rolling31DayWriteLimit:env.APP_USAGE_TIER==='paid'?PAID_ROLLING_WRITE_BUDGET:null,sendingHeld:initial.rows_read>=budgets.reads||initial.rows_written>=budgets.writes};
  if((initial.rows_read>=budgets.reads || initial.rows_written>=budgets.writes) && !allowBudgetRead(env,request.method,url.pathname)){
    if(url.pathname==='/api/internal/send-tick'){
      await env.DB.prepare(`UPDATE campaigns SET status='Scheduled',next_send_at=?,wait_reason='application_budget' WHERE name='Direct send'
        AND status IN ('Sending','Scheduled','Paused') AND (next_send_at IS NULL OR next_send_at<?)`)
        .bind(resetAt,resetAt).run().catch(()=>{});
    }
-   return jsonResponse(503,{error:'The application usage safety budget is reached. Sending is held until the next daily reset.',code:'APP_USAGE_BUDGET',resetAt});
+   return jsonResponse(503,{error:'The application usage safety budget is reached. Sending is held until daily or rolling usage capacity is available.',code:'APP_USAGE_BUDGET',resetAt});
  }
  const meter=meteredD1(env.DB,initial,budgets);
  // Send headers immediately so the scheduler's 50 logical requests are not
