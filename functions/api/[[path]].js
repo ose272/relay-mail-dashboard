@@ -1141,13 +1141,14 @@ async function handlePost(request, env, path) {
     try{
       const original=await db.prepare("SELECT message_id FROM messages WHERE thread_id=? AND message_id<>'' ORDER BY time DESC LIMIT 1").bind(thread.id).first();
       const password=await decryptCredential(account.email,account.credential_ciphertext,env.CREDENTIALS_ENCRYPTION_KEY);
+      const replyCheck=await db.prepare('SELECT reply_headers_checked FROM threads WHERE id=?').bind(thread.id).first();
       let history;
-      try{history=await fetchGmailConversation(account.email,password,{providerThreadId:thread.provider_thread_id,messageId:original?.message_id,beforeUid:body.loadOlder===true?Number(thread.provider_history_before_uid || 0):0,afterUid:body.reconcileUnread===true && thread.unread?0:Number(thread.provider_last_uid || 0),uidValidity:thread.provider_uid_validity});}
+      try{history=await fetchGmailConversation(account.email,password,{providerThreadId:thread.provider_thread_id,messageId:original?.message_id,beforeUid:body.loadOlder===true?Number(thread.provider_history_before_uid || 0):0,afterUid:!replyCheck?.reply_headers_checked || body.reconcileUnread===true && thread.unread?0:Number(thread.provider_last_uid || 0),uidValidity:thread.provider_uid_validity});}
       catch(error){throw new HttpError(502,mailSyncError('Conversation history',error),'MAIL_SYNC_FAILED');}
       for(const message of history.messages){if(message.fromAddress.toLowerCase()===account.email.toLowerCase())await reconcileUncertainCampaignDelivery(db,message);}
       const merged=await mergeConversation(db,thread,account,history.messages);
       const before=body.loadOlder===true?history.beforeUid:history.more?Math.max(Number(thread.provider_history_before_uid || 0),Number(history.beforeUid || 0)):thread.provider_history_before_uid;
-      await db.prepare('UPDATE threads SET provider_thread_id=?,provider_uid_validity=?,provider_last_uid=?,provider_history_before_uid=? WHERE id=?').bind(history.providerThreadId,history.uidValidity,history.lastUid,before || null,thread.id).run();
+      await db.prepare('UPDATE threads SET provider_thread_id=?,provider_uid_validity=?,provider_last_uid=?,provider_history_before_uid=?,reply_headers_checked=1 WHERE id=?').bind(history.providerThreadId,history.uidValidity,history.lastUid,before || null,thread.id).run();
       return jsonResponse(200,{ok:true,thread:await loadThread(db,thread.id),imported:merged.imported,retiredThreadIds:await Promise.all(merged.movedThreadIds.map(async id=>(await db.prepare("SELECT 1 FROM messages WHERE thread_id=? AND direction='in' AND time>=? LIMIT 1").bind(id,replyWindowStartIso()).first())?null:id)).then(ids=>ids.filter(Boolean))});
     }finally{await db.prepare('UPDATE accounts SET sync_lease_token=NULL,sync_lease_until=NULL WHERE id=? AND sync_lease_token=?').bind(account.id,leaseToken).run().catch(()=>{});}
   }
@@ -1214,7 +1215,10 @@ async function handlePost(request, env, path) {
     for (const message of relevantMessages) {
       const externalId = `${account.id}:${message.externalId}`;
       const duplicate = message.messageId?await db.prepare('SELECT m.id FROM messages m JOIN threads t ON t.id=m.thread_id WHERE t.account_id=? AND m.message_id=? LIMIT 1').bind(account.id,message.messageId).first():await db.prepare("SELECT id FROM messages WHERE external_id<>'' AND external_id=?").bind(externalId).first();
-      if (duplicate) continue;
+      if (duplicate) {
+        if(message.replyKind)await db.prepare('UPDATE messages SET reply_kind=?,sender_email=?,in_reply_to=?,references_json=? WHERE id=? AND direction=\'in\' AND (reply_kind<>? OR sender_email<>? OR in_reply_to<>? OR references_json<>?)').bind(message.replyKind,message.fromAddress,message.inReplyTo||'',JSON.stringify(message.references||[]),duplicate.id,message.replyKind,message.fromAddress,message.inReplyTo||'',JSON.stringify(message.references||[])).run();
+        continue;
+      }
 
       const references = [...new Set([message.inReplyTo, ...message.references].filter(Boolean))].slice(-20);
       let thread=message.providerThreadId?await db.prepare('SELECT id,subject FROM threads WHERE account_id=? AND provider_thread_id=? LIMIT 1').bind(account.id,message.providerThreadId).first():null;
@@ -1248,8 +1252,8 @@ async function handlePost(request, env, path) {
       const result = await db.prepare(`
         INSERT OR IGNORE INTO messages (
           id, thread_id, direction, body, time, message_id, in_reply_to,
-          references_json, external_id, send_state
-        ) VALUES (?, ?, 'in', ?, ?, ?, ?, ?, ?, 'received')
+          references_json, external_id, send_state,sender_email,sender_name,reply_kind
+        ) VALUES (?, ?, 'in', ?, ?, ?, ?, ?, ?, 'received',?,?,?)
       `).bind(
         crypto.randomUUID(),
         threadId,
@@ -1258,7 +1262,7 @@ async function handlePost(request, env, path) {
         message.messageId,
         message.inReplyTo,
         JSON.stringify(message.references),
-        externalId
+        externalId,message.fromAddress,message.fromName||'',message.replyKind||'unverified'
       ).run();
       imported += result.meta?.changes || 0;
       if (result.meta?.changes) changedThreadIds.add(threadId);

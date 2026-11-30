@@ -1,4 +1,5 @@
 import {extractBounceReports} from '../../src/bounces.mjs';
+import {classifyIncomingReply} from '../../src/reply-classification.mjs';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import nodemailer from 'nodemailer';
@@ -251,6 +252,7 @@ async function parseMailboxMessage(item,mailboxPath,uidValidity){
           subject: parsed.subject || item.envelope?.subject || 'No subject',
           fromName: sender?.name || '',
           fromAddress,
+          replyKind:classifyIncomingReply(parsed),
           toAddresses: [...new Set(recipients)],
           date: parsed.date?.toISOString() || item.internalDate?.toISOString() || new Date().toISOString(),
           text: (parsed.text || '').slice(0, messageSizeLimit),

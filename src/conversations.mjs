@@ -5,12 +5,13 @@ export async function mergeConversation(db,thread,account,messages){
  for(const message of messages){
   const outgoing=message.fromAddress.toLowerCase()===account.email.toLowerCase(),existing=message.messageId?known.get(message.messageId):null;
   if(existing){
+   if(!outgoing&&message.replyKind)writes.push(db.prepare('UPDATE messages SET reply_kind=?,sender_email=?,in_reply_to=?,references_json=? WHERE id=? AND (reply_kind<>? OR sender_email<>? OR in_reply_to<>? OR references_json<>?)').bind(message.replyKind,message.fromAddress,message.inReplyTo||'',JSON.stringify(message.references||[]),existing.id,message.replyKind,message.fromAddress,message.inReplyTo||'',JSON.stringify(message.references||[])));
    if(outgoing && existing.direction==='out' && ['sending','uncertain'].includes(existing.send_state)){writes.push(db.prepare("UPDATE messages SET send_state='sent' WHERE id=? AND direction='out' AND send_state IN ('sending','uncertain')").bind(existing.id));existing.send_state='sent';}
    if(existing.thread_id!==thread.id){writes.push(db.prepare('UPDATE messages SET thread_id=?,sender_email=?,sender_name=? WHERE id=?').bind(thread.id,message.fromAddress,message.fromName || '',existing.id));moved.add(existing.thread_id);existing.thread_id=thread.id;}
    continue;
   }
   const id=crypto.randomUUID();inserts.push(writes.length);
-  writes.push(db.prepare(`INSERT OR IGNORE INTO messages(id,thread_id,direction,body,time,message_id,in_reply_to,references_json,external_id,send_state,sender_email,sender_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id,thread.id,outgoing?'out':'in',message.text,message.date,message.messageId,message.inReplyTo || '',JSON.stringify(message.references || []),`${account.id}:${message.externalId}`,outgoing?'sent':'received',message.fromAddress,message.fromName || ''));
+  writes.push(db.prepare(`INSERT OR IGNORE INTO messages(id,thread_id,direction,body,time,message_id,in_reply_to,references_json,external_id,send_state,sender_email,sender_name,reply_kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id,thread.id,outgoing?'out':'in',message.text,message.date,message.messageId,message.inReplyTo || '',JSON.stringify(message.references || []),`${account.id}:${message.externalId}`,outgoing?'sent':'received',message.fromAddress,message.fromName || '',outgoing?'unverified':message.replyKind||'unverified'));
   if(message.messageId)known.set(message.messageId,{id,thread_id:thread.id,direction:outgoing?'out':'in',send_state:outgoing?'sent':'received'});
  }
  const insertSet=new Set(inserts);
