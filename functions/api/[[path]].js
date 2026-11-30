@@ -1554,14 +1554,10 @@ async function handlePost(request, env, path) {
         });
       }
 
-      const nextDay = Number(nextQueued?.day_no || 0);
-      const scheduledAt = nextDay > currentDay
-        ? new Date(Date.parse(campaign.created_at) + (nextDay - 1) * SEND_WINDOW_MS).toISOString()
-        : null;
       const retryAt = nextQueued?.retry_after && Date.parse(nextQueued.retry_after) > now.getTime()
         ? nextQueued.retry_after
         : null;
-      const nextSendAt = scheduledAt || retryAt || candidate.nextQuotaAt;
+      const nextSendAt = retryAt || candidate.nextQuotaAt;
       const status = nextSendAt ? 'Scheduled' : 'Paused';
       await db.prepare("UPDATE campaigns SET status = ?, next_send_at = ? WHERE id = ? AND status IN ('Sending','Scheduled','Dry run','Paused')")
         .bind(status, nextSendAt, campaignId).run();
@@ -1572,9 +1568,7 @@ async function handlePost(request, env, path) {
         pending: queued + sending,
         sent: Number(campaign.sent_count || 0),
         nextSendAt,
-        reason: scheduledAt
-          ? 'The next 10-hour sending window has not started yet.'
-          : retryAt
+        reason: retryAt
             ? 'A temporary sender limit was reached. The background sender will retry after the displayed time.'
           : candidate.nextQuotaAt ? 'Sender quotas are full. Sending will resume automatically when rolling capacity returns.'
           : 'No assigned sender has capacity right now. Resume after a sender’s rolling 10-hour limit resets.'

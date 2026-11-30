@@ -18,24 +18,24 @@ async function fixture(){
  s.prepare("UPDATE campaign_deliveries SET retry_after=? WHERE id='b0'").run(later);
  await seedSenderQueue(db,'c');return{db,s,now,stamp,later};
 }
-test('idle recovery uses real free quota despite future allocations without changing recipients or holds',async()=>{
+test('idle recovery sends future allocations directly without rewriting days, recipients or holds',async()=>{
  const {db,s,now,stamp,later}=await fixture();try{
   const before=s.prepare('SELECT id,account_id,lead_id,template_id,status FROM campaign_deliveries ORDER BY id').all();
   const result=await recoverWaitingCapacity(db,{campaignId:'c',now});
-  assert.equal(result.advanced,3);assert.equal(result.moved,0);
+  assert.equal(result.advanced,0);assert.equal(result.moved,0);
   assert.deepEqual(s.prepare('SELECT id,account_id,lead_id,template_id,status FROM campaign_deliveries ORDER BY id').all(),before);
-  assert.equal(s.prepare("SELECT COUNT(*) n FROM campaign_deliveries WHERE day_no=1 AND account_id='a'").get().n,1);
-  assert.equal(s.prepare("SELECT COUNT(*) n FROM campaign_deliveries WHERE day_no=1 AND account_id='b'").get().n,2);
+  assert.equal(s.prepare("SELECT COUNT(*) n FROM campaign_deliveries WHERE day_no=1 AND account_id='a'").get().n,0);
+  assert.equal(s.prepare("SELECT COUNT(*) n FROM campaign_deliveries WHERE day_no=1 AND account_id='b'").get().n,0);
   assert.equal(s.prepare("SELECT COUNT(*) n FROM campaign_deliveries WHERE day_no=1 AND account_id IN ('paused','cooling','full')").get().n,0);
   assert.equal(s.prepare("SELECT day_no FROM campaign_deliveries WHERE id='b0'").get().day_no,2);
   assert.equal(s.prepare("SELECT retry_after FROM campaign_deliveries WHERE id='b0'").get().retry_after,later);
   assert.equal(s.prepare("SELECT send_retry_after FROM accounts WHERE id='cooling'").get().send_retry_after,later);
-  assert.equal(s.prepare('SELECT COUNT(*) n FROM delivery_schedule_advances').get().n,3);
+  assert.equal(s.prepare('SELECT COUNT(*) n FROM delivery_schedule_advances').get().n,0);
   assert.equal(s.prepare("SELECT status FROM campaigns WHERE id='c'").get().status,'Sending');
   assert.equal(s.prepare("SELECT used_count FROM sender_budget WHERE account_id='a'").get().used_count,1);
-  assert.equal((await recoverWaitingCapacity(db,{campaignId:'c',now})).advanced,0);
-  assert.equal(s.prepare('SELECT COUNT(*) n FROM delivery_schedule_advances').get().n,3);
-  const id=s.prepare("SELECT id FROM campaign_deliveries WHERE account_id='a' AND day_no=1").get().id;
+  assert.equal((await recoverWaitingCapacity(db,{campaignId:'c',now})).checked,false);
+  assert.equal(s.prepare('SELECT COUNT(*) n FROM delivery_schedule_advances').get().n,0);
+  const id=s.prepare("SELECT next_delivery_id AS id FROM sender_ready WHERE account_id='a' AND campaign_id='c'").get().id;
   assert.equal(s.prepare(claimReadyDeliverySql).run(stamp,id,stamp).changes,1);
   assert.equal(s.prepare(claimReadyDeliverySql).run(stamp,id,stamp).changes,0);
  }finally{s.close();}
