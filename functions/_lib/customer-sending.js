@@ -1,3 +1,4 @@
+import {googleReviewEmailAllowed,googleReviewWorkspaceAllowed} from './google-review-access.js';
 import {campaignsEnabled} from './sendar-features.js';
 import {mailboxAccess,MailError} from './customer-gmail-inbox.js';
 import {base64url,digest} from './google-identity.js';
@@ -5,7 +6,7 @@ import {SEND_WINDOW_MS} from '../../src/send-window.mjs';
 import {consentEligible,unsubscribeUrl} from './customer-consent.js';
 const stamp=()=>new Date().toISOString(),plus=ms=>new Date(Date.now()+ms).toISOString();
 const validEmail=s=>typeof s==='string'&&s.length<=254&&/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(s);
-const scoped=(env,email)=>!env.GOOGLE_MODIFY_REVIEW_EMAIL||env.GOOGLE_MODIFY_REVIEW_EMAIL.toLowerCase()===email.toLowerCase();
+const scoped=googleReviewEmailAllowed;
 const personal=(text,lead)=>text.replace(/\{\{\s*(name|store|email)\s*\}\}/g,(_,key)=>lead[key]||'');
 export async function campaignList(db,ws){return (await db.prepare('SELECT id,name,status,created_at AS created,planned_sends AS plannedSends,sent_count AS sent,pending_count AS pending,uncertain_count AS uncertain,failed_count AS failed,cancelled_count AS cancelled,in_flight AS inFlight,next_send_at AS nextSendAt,prepared_count AS prepared FROM customer_campaigns WHERE workspace_id=? ORDER BY created_at DESC,id LIMIT 100').bind(ws).all()).results;}
 export async function startCustomerCampaign({env,db,user}){
@@ -13,7 +14,7 @@ export async function startCustomerCampaign({env,db,user}){
  if(!scoped(env,user.email))throw new MailError(403,'Sending is limited to the designated review-test account while Google verification is pending.');
  const old=await db.prepare("SELECT id,status FROM customer_campaigns WHERE workspace_id=? AND status IN('Preparing','Sending','Scheduled','User paused','Needs review') LIMIT 1").bind(user.workspace_id).first();if(old)return {ok:true,campaignId:old.id,status:old.status,reused:true};
  const plans=(await db.prepare('SELECT id,name,subject,body FROM customer_plans WHERE workspace_id=? AND archived_at IS NULL ORDER BY created_at,id LIMIT 100').bind(user.workspace_id).all()).results;
- const accounts=(await db.prepare("SELECT id,email,cap FROM customer_google_mailboxes WHERE workspace_id=? AND status='connected' AND paused=0 ORDER BY connected_at,id LIMIT 1000").bind(user.workspace_id).all()).results.filter(a=>scoped(env,a.email));
+ const accounts=(await db.prepare("SELECT id,email,cap FROM customer_google_mailboxes WHERE workspace_id=? AND status='connected' AND paused=0 ORDER BY connected_at,id LIMIT 1000").bind(user.workspace_id).all()).results;
  const defaultCap=await db.prepare("SELECT value FROM customer_workspace_settings WHERE workspace_id=? AND key='cap'").bind(user.workspace_id).first();if(defaultCap)for(const a of accounts)a.cap=Math.min(a.cap,Number(defaultCap.value)||40);
  const count=await db.prepare(`SELECT COUNT(*) AS total,MAX(l.id) AS upper FROM customer_leads l WHERE l.workspace_id=? AND l.status='Ready' AND ${consentEligible()}`).bind(user.workspace_id).first();
  if(!plans.length||!accounts.length||!count.total)throw new MailError(409,'Connect an eligible mailbox, import contacts with recorded business-specific consent, and create an active scouting plan first.');
@@ -57,7 +58,7 @@ async function defer(db,job,until,reason){await db.batch([db.prepare("UPDATE cus
 export async function dispatchCustomerDelivery({env,db,id,workspaceId,fetcher=fetch}){
  const job=await db.prepare('SELECT * FROM customer_outbox WHERE id=? AND workspace_id=?').bind(id,workspaceId).first();if(!job)throw new MailError(404,'Delivery not found.');if(job.campaign_id&&!campaignsEnabled(env))return {disabled:true,status:job.status};if(job.status!=='queued')return {status:job.status,sent:job.status==='sent'};
  const row=await db.prepare("SELECT * FROM customer_google_mailboxes WHERE id=? AND workspace_id=? AND status='connected'").bind(job.mailbox_id,workspaceId).first();
- if(!row||row.paused||!scoped(env,row.email))return defer(db,job,plus(3600000),'Mailbox unavailable or paused');
+ if(!row||row.paused||!await googleReviewWorkspaceAllowed(env,db,workspaceId))return defer(db,job,plus(3600000),'Mailbox unavailable or paused');
  if(row.send_retry_after&&row.send_retry_after>stamp())return defer(db,job,row.send_retry_after,'Provider cooldown');
  const owner=crypto.randomUUID(),hash=job.sender_hash;await db.prepare('INSERT INTO customer_sender_locks(sender_hash) VALUES(?) ON CONFLICT(sender_hash) DO NOTHING').bind(hash).run();
  const lock=await db.prepare('UPDATE customer_sender_locks SET owner=?,expires_at=? WHERE sender_hash=? AND expires_at<?').bind(owner,plus(300000),hash,stamp()).run();if(!lock.meta?.changes)return {busy:true};
@@ -105,7 +106,7 @@ export async function sendCustomerContactMessage({env,db,user,body,fetcher=fetch
  if(typeof body.requestId!=='string'||!/^[a-f0-9-]{36}$/.test(body.requestId)||typeof body.subject!=='string'||!body.subject.trim()||body.subject.length>200||/[\r\n]/.test(body.subject)||typeof body.text!=='string'||!body.text.trim()||body.text.length>20000)throw new MailError(400,'Enter a subject of up to 200 characters, a message of up to 20,000 characters and a valid request ID.');
  const ws=user.workspace_id,lead=await db.prepare('SELECT id,email FROM customer_leads WHERE id=? AND workspace_id=?').bind(body.contactId||'',ws).first();if(!lead)throw new MailError(404,'Contact not found.');
  if(await db.prepare('SELECT 1 AS blocked FROM customer_suppressions WHERE workspace_id=? AND email=? COLLATE NOCASE').bind(ws,lead.email).first())throw new MailError(409,'This contact has unsubscribed.');
- const row=await db.prepare("SELECT id,email FROM customer_google_mailboxes WHERE id=? AND workspace_id=? AND status='connected' AND paused=0").bind(body.mailboxId||'',ws).first();if(!row||!scoped(env,row.email))throw new MailError(409,'Choose an eligible connected mailbox.');
+ const row=await db.prepare("SELECT id,email FROM customer_google_mailboxes WHERE id=? AND workspace_id=? AND status='connected' AND paused=0").bind(body.mailboxId||'',ws).first();if(!row)throw new MailError(409,'Choose an eligible connected mailbox.');
  const subject=body.subject.trim(),payload=await digest(JSON.stringify([lead.id,row.id,subject,body.text])),key='contact:'+body.requestId;
  const prior=await db.prepare('SELECT id,payload_hash FROM customer_outbox WHERE workspace_id=? AND request_key=?').bind(ws,key).first();if(prior&&prior.payload_hash!==payload)throw new MailError(409,'This request ID was already used for different content.');
  if(!prior){const blocked=await db.prepare("SELECT 1 AS blocked FROM customer_outbox WHERE workspace_id=? AND lead_id=? AND mailbox_id=? AND campaign_id IS NULL AND status IN('queued','sending','uncertain') LIMIT 1").bind(ws,lead.id,row.id).first();if(blocked)throw new MailError(409,'A message to this contact is queued, sending or unconfirmed. Check Gmail Sent and sync before sending another.');

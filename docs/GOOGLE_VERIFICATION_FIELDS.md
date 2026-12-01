@@ -44,7 +44,7 @@ Use a new Public or Unlisted recording of the currently deployed interface. The 
 | Production-ready/user benefit | Deployed inbox-only UI, per-mailbox sender choice, replies, manual contact entry, sync and mailbox actions; 215 automated tests passed before this documentation update. Record real controlled end-to-end use. |
 | Scope justification | Replacement text above matches currently enabled actions. |
 | Accessible hosting and consent visibility | New video must be Public/Unlisted, viewable signed out, and show full English OAuth consent and each assigned OAuth client. |
-| Active credentials, zero auth blockers and clear integration access | Still unresolved: Gmail actions are restricted to support.sendar@gmail.com. Arrange an approved reviewer identity and app-only access method; do not send Gmail credentials. A Sendar login alone does not bypass this gate. |
+| Active credentials, zero auth blockers and clear integration access | Still unresolved: Gmail demo access is restricted to support.sendar@gmail.com and stephenedeh22@gmail.com. Arrange an approved reviewer identity and app-only access method; do not send Gmail credentials. A Sendar login alone does not bypass this gate. |
 | Data access/use | Privacy describes identity, encrypted Gmail tokens, synchronized conversations, direct-send content and contacts. |
 | Data transfer | Google handles Gmail/identity; Cloudflare hosts app processing/storage. Public privacy describes providers. |
 | Data protection | HTTPS, authenticated workspace ownership checks, encrypted tokens and salted password hashes are implemented; this is not an independent security certification. |

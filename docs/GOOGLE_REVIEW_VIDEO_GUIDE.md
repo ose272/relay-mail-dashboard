@@ -5,8 +5,8 @@ Updated 1 December 2026. Record the current deployed interface at https://sendar
 ## Prepare
 
 1. In project sendar-515813, match Data Access to the deployed flows: identity scopes openid/userinfo.email/userinfo.profile, plus gmail.modify for mailbox access. Remove redundant gmail.send and gmail.readonly if present. Select Email client and use GOOGLE_VERIFICATION_FIELDS.md for the scope explanation.
-2. The current Gmail review gate requires support.sendar@gmail.com as both the Sendar user and connected mailbox. Arrange separate reviewer access with Google before claiming reviewers can access all features. Do not share Gmail passwords, recovery codes, client JSON, OAuth tokens or cookies.
-3. Prepare a disposable conversation and a controlled recipient. To demonstrate choosing between senders, a second authorized review mailbox needs to be configured first; do not claim a one-mailbox recording proves a two-account flow. Do not bypass the current review gate.
+2. The current Gmail review allowlist permits support.sendar@gmail.com and stephenedeh22@gmail.com for Sendar login. These approved workspaces can connect other Gmail mailboxes that their owner explicitly authorizes through Google. Other Sendar users remain blocked. Arrange separate reviewer access with Google before claiming reviewers can access all features. Do not share Gmail passwords, recovery codes, client JSON, OAuth tokens or cookies.
+3. Prepare a disposable conversation and a controlled recipient. To demonstrate choosing between senders, a second authorized mailbox must be connected through Google first; do not claim a one-mailbox recording proves a two-account flow. Do not bypass the current review gate.
 4. If old permissions remain, disconnect and revoke only the test mailbox's Sendar grant, then show fresh consent. Do not disturb the separate Relay Mail app-password accounts.
 5. Use English screens/narration or clear English captions. Do not hide app identity, scope names, consent or any unverified-app screen. Avoid recording passwords and private customer data.
 

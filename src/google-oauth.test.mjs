@@ -139,3 +139,9 @@ test('public config contains no secrets and owner-disable middleware delegates o
   const invalid=await f.call('callback?code=not-logged',{cookie:''});assert.equal(invalid.status,303);assert.match(invalid.headers.get('Location'),/signin\?google=signin_required$/);assert.doesNotMatch(invalid.headers.get('Location'),/code=|state=/);
  }finally{f.close();}
 });
+
+test('configured demo allowlist admits the additional owner and their authorized mailboxes while blocking unlisted users',async()=>{
+ const f=await fixture();try{f.env.GOOGLE_MODIFY_REVIEW_EMAIL='original@invalid.test';f.env.GOOGLE_MODIFY_REVIEW_EMAILS='original@invalid.test, A@INVALID.TEST, connected@invalid.test';assert.equal((await f.call('start',{body:{},cookie:f.b})).status,403);const flow=await f.start();assert.ok(flow.searchParams.get('scope').includes('gmail.modify'));assert.equal(flow.searchParams.get('scope').includes('gmail.send'),false);const result=await f.finish();assert.match(result.headers.get('Location'),/google=connected/);assert.equal(f.db.sqlite.prepare('SELECT COUNT(*) n FROM customer_google_mailboxes').get().n,1);const config=JSON.stringify(await (await f.call('config')).json());assert.doesNotMatch(config,/original@|connected@|REVIEW_EMAILS/);
+ }finally{f.close();}
+ const g=await fixture();try{g.env.GOOGLE_MODIFY_REVIEW_EMAILS='a@invalid.test';await g.start();const result=await g.finish();assert.match(result.headers.get('Location'),/google=connected/);assert.equal(g.db.sqlite.prepare('SELECT COUNT(*) n FROM customer_google_mailboxes').get().n,1);}finally{g.close();}
+});

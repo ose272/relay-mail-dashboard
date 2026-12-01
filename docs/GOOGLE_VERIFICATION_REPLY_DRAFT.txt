@@ -20,7 +20,7 @@ The privacy policy describes Google API access/use, Google and Cloudflare proces
 
 Updated demonstration video: [INSERT THE NEW PUBLIC OR UNLISTED INBOX-ONLY VIDEO LINK; DO NOT SEND THIS PLACEHOLDER.]
 
-Reviewer access: [INSERT ARRANGED APP-ONLY ACCESS INSTRUCTIONS. NEVER INCLUDE A GMAIL PASSWORD, TOKEN OR CLIENT SECRET.] Gmail actions are currently restricted to the designated review identity support.sendar@gmail.com. This gate must be addressed with the review team so reviewers have an agreed, working way to evaluate the integration.
+Reviewer access: [INSERT ARRANGED APP-ONLY ACCESS INSTRUCTIONS. NEVER INCLUDE A GMAIL PASSWORD, TOKEN OR CLIENT SECRET.] Gmail demo access is currently restricted to the explicitly approved identities support.sendar@gmail.com and stephenedeh22@gmail.com. This gate must be addressed with the review team so reviewers have an agreed, working way to evaluate the integration.
 
 CASA has not been completed. Sendar stores restricted Gmail data on server-side hosting. Please advise the required assessment process and assurance level when the review reaches that stage. We are not claiming that removing campaign features exempts the application from assessment.
 

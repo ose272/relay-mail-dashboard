@@ -138,3 +138,10 @@ test('inbox-only mode keeps replies working and explicit deletion cancels hidden
  const f=await fixture();try{const thread=await f.thread();const run=await f.start();await f.prepare(run.campaignId);delete f.env.SENDAR_CAMPAIGNS_ENABLED;const response=await f.api('reply',{id:thread,text:'An individual reply',requestId:crypto.randomUUID()});assert.equal(response.status,200);assert.equal((await response.json()).sent,true);assert.equal(f.ctx.calls.length,1);const removed=await f.api('account/delete',{confirmation:'DELETE'});assert.equal(removed.status,200);assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM customer_campaigns WHERE workspace_id='a'").get().n,0);assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM customer_outbox WHERE workspace_id='a'").get().n,0);assert.equal(f.ctx.calls.length,1);
  }finally{f.db.sqlite.close();}
 });
+
+test('approved demo workspace can select any owned authorized mailbox; unapproved workspaces remain blocked',async()=>{
+ const f=await fixture();try{delete f.env.SENDAR_CAMPAIGNS_ENABLED;f.env.GOOGLE_MODIFY_REVIEW_EMAIL='first@invalid.test';f.env.GOOGLE_MODIFY_REVIEW_EMAILS='first@invalid.test,a@invalid.test';const response=await f.api('contacts/message',contactBody({mailboxId:'m1'}));assert.equal(response.status,200);assert.equal((await response.json()).sent,true);assert.match(f.ctx.calls[0].mime,/From: sender1@invalid.test/);assert.equal((await f.api('contacts/message',contactBody({mailboxId:'m1'}),'b')).status,403);assert.equal(f.ctx.calls.length,1);
+ // A queued job is also blocked if the workspace loses review access.
+ f.db.sqlite.exec("UPDATE customer_outbox SET status='queued' WHERE campaign_id IS NULL");f.env.GOOGLE_MODIFY_REVIEW_EMAILS='different@invalid.test';const job=f.db.sqlite.prepare('SELECT id FROM customer_outbox').get();assert.equal((await f.dispatch(job.id)).deferred,true);assert.equal(f.ctx.calls.length,1);
+ }finally{f.db.sqlite.close();}
+});
