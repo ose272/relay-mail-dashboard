@@ -12,6 +12,7 @@
     "/login.js",
     "/styles.css",
     "/favicon.ico",
-    "/relay-admin/assets/*"
+    "/relay-admin/assets/*",
+    "/sendar/google-g-logo.png"
   ]
 }
