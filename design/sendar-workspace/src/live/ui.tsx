@@ -1,3 +1,4 @@
+import {BULK_FEATURES_ENABLED} from '../lib/contact-features';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type IconName = 'grid' | 'inbox' | 'send' | 'users' | 'plan' | 'accounts' | 'chart' | 'settings' | 'search' | 'bell' | 'help' | 'moon' | 'sun' | 'chevron' | 'plus' | 'arrow' | 'check' | 'clock' | 'close' | 'menu' | 'shield' | 'upload' | 'more' | 'archive';
@@ -27,11 +28,12 @@ export function Icon({ name, className = '' }: { name: IconName; className?: str
   };
   return <svg className={`h-[18px] w-[18px] shrink-0 ${className}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
 }
-export const navigation: { label: string; icon: IconName }[] = [
+const allNavigation: { label: string; icon: IconName }[] = [
   { label: 'Overview', icon: 'grid' }, { label: 'Inbox', icon: 'inbox' }, { label: 'Sending', icon: 'send' },
   { label: 'Contacts', icon: 'users' }, { label: 'Drafts', icon: 'plan' }, { label: 'Accounts', icon: 'accounts' },
   { label: 'Analytics', icon: 'chart' }, { label: 'Settings', icon: 'settings' },
 ];
+export const navigation = allNavigation.filter(n=>BULK_FEATURES_ENABLED||!['Sending','Drafts','Analytics'].includes(n.label));
 export const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-4 text-sm font-medium transition duration-200 hover:bg-[var(--hover)] active:scale-[0.97] disabled:cursor-not-allowed disabled:saturate-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 motion-reduce:transform-none';
 export const primary = `${button} !border-[#1237e8] !bg-[#1237e8] !text-white hover:!bg-blue-800`;
 export const panel = 'rounded-xl border border-[var(--line)] bg-[var(--surface)]';

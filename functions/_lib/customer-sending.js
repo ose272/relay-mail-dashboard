@@ -1,3 +1,4 @@
+import {campaignsEnabled} from './sendar-features.js';
 import {mailboxAccess,MailError} from './customer-gmail-inbox.js';
 import {base64url,digest} from './google-identity.js';
 import {SEND_WINDOW_MS} from '../../src/send-window.mjs';
@@ -8,6 +9,7 @@ const scoped=(env,email)=>!env.GOOGLE_MODIFY_REVIEW_EMAIL||env.GOOGLE_MODIFY_REV
 const personal=(text,lead)=>text.replace(/\{\{\s*(name|store|email)\s*\}\}/g,(_,key)=>lead[key]||'');
 export async function campaignList(db,ws){return (await db.prepare('SELECT id,name,status,created_at AS created,planned_sends AS plannedSends,sent_count AS sent,pending_count AS pending,uncertain_count AS uncertain,failed_count AS failed,cancelled_count AS cancelled,in_flight AS inFlight,next_send_at AS nextSendAt,prepared_count AS prepared FROM customer_campaigns WHERE workspace_id=? ORDER BY created_at DESC,id LIMIT 100').bind(ws).all()).results;}
 export async function startCustomerCampaign({env,db,user}){
+ if(!campaignsEnabled(env))throw new MailError(409,'Campaigns and bulk sending are currently disabled.');
  if(!scoped(env,user.email))throw new MailError(403,'Sending is limited to the designated review-test account while Google verification is pending.');
  const old=await db.prepare("SELECT id,status FROM customer_campaigns WHERE workspace_id=? AND status IN('Preparing','Sending','Scheduled','User paused','Needs review') LIMIT 1").bind(user.workspace_id).first();if(old)return {ok:true,campaignId:old.id,status:old.status,reused:true};
  const plans=(await db.prepare('SELECT id,name,subject,body FROM customer_plans WHERE workspace_id=? AND archived_at IS NULL ORDER BY created_at,id LIMIT 100').bind(user.workspace_id).all()).results;
@@ -19,7 +21,8 @@ export async function startCustomerCampaign({env,db,user}){
  try{await db.prepare('INSERT INTO customer_campaigns(id,workspace_id,created_at,updated_at,planned_sends,lead_upper,senders_json,plans_json) VALUES(?,?,?,?,?,?,?,?)').bind(id,user.workspace_id,now,now,count.total,count.upper,JSON.stringify(accounts),JSON.stringify(plans)).run();}catch(e){const prior=await db.prepare("SELECT id,status FROM customer_campaigns WHERE workspace_id=? AND status IN('Preparing','Sending','Scheduled','User paused','Needs review')").bind(user.workspace_id).first();if(prior)return {ok:true,campaignId:prior.id,status:prior.status,reused:true};throw e;}
  return {ok:true,campaignId:id,status:'Preparing'};
 }
-export async function prepareCustomerCampaign(db,ws,id){
+export async function prepareCustomerCampaign(db,ws,id,env={}){
+ if(!campaignsEnabled(env))throw new MailError(409,'Campaigns and bulk sending are currently disabled.');
  const now=stamp(),lease=crypto.randomUUID();const claim=await db.prepare("UPDATE customer_campaigns SET prepare_lease=?,prepare_until=? WHERE id=? AND workspace_id=? AND status='Preparing' AND (prepare_until IS NULL OR prepare_until<?) RETURNING *").bind(lease,plus(60000),id,ws,now).first();if(!claim)return {busy:true};
  try{
   const senders=JSON.parse(claim.senders_json),plans=JSON.parse(claim.plans_json),rows=(await db.prepare(`SELECT l.id,l.email,l.name,l.store FROM customer_leads l WHERE l.workspace_id=? AND l.status='Ready' AND l.id>? AND l.id<=? AND ${consentEligible()} ORDER BY l.id LIMIT 200`).bind(ws,claim.lead_cursor,claim.lead_upper).all()).results;
@@ -52,7 +55,7 @@ export async function senderUsage(db,row){
 }
 async function defer(db,job,until,reason){await db.batch([db.prepare("UPDATE customer_outbox SET retry_after=?,last_error=? WHERE id=? AND workspace_id=? AND status='queued'").bind(until,reason,job.id,job.workspace_id),...(job.campaign_id?[db.prepare("UPDATE customer_campaigns SET status='Scheduled',next_send_at=CASE WHEN next_send_at IS NULL OR next_send_at<? THEN ? ELSE next_send_at END WHERE id=? AND workspace_id=? AND status IN('Sending','Scheduled')").bind(stamp(),until,job.campaign_id,job.workspace_id)]:[])]);return {deferred:true,retryAfter:until,reason};}
 export async function dispatchCustomerDelivery({env,db,id,workspaceId,fetcher=fetch}){
- const job=await db.prepare('SELECT * FROM customer_outbox WHERE id=? AND workspace_id=?').bind(id,workspaceId).first();if(!job)throw new MailError(404,'Delivery not found.');if(job.status!=='queued')return {status:job.status,sent:job.status==='sent'};
+ const job=await db.prepare('SELECT * FROM customer_outbox WHERE id=? AND workspace_id=?').bind(id,workspaceId).first();if(!job)throw new MailError(404,'Delivery not found.');if(job.campaign_id&&!campaignsEnabled(env))return {disabled:true,status:job.status};if(job.status!=='queued')return {status:job.status,sent:job.status==='sent'};
  const row=await db.prepare("SELECT * FROM customer_google_mailboxes WHERE id=? AND workspace_id=? AND status='connected'").bind(job.mailbox_id,workspaceId).first();
  if(!row||row.paused||!scoped(env,row.email))return defer(db,job,plus(3600000),'Mailbox unavailable or paused');
  if(row.send_retry_after&&row.send_retry_after>stamp())return defer(db,job,row.send_retry_after,'Provider cooldown');

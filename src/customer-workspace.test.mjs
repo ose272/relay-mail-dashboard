@@ -13,7 +13,7 @@ async function fixture(){
   db.sqlite.prepare('INSERT INTO auth_sessions(token_hash,user_id,created_at,expires_at) VALUES(?,?,?,?)').run(await digest(id.repeat(64)),id,now,new Date(Date.now()+3600000).toISOString());
  }
  db.sqlite.exec("INSERT INTO accounts(id,email,credential_ciphertext,created_at) VALUES('legacy','private-legacy@invalid.test','unit-legacy-secret','2026-01-01')");
- const env={DB:db,ADMIN_LOGIN_DISABLED:'1',APP_USAGE_TIER:'paid'};
+ const env={DB:db,ADMIN_LOGIN_DISABLED:'1',APP_USAGE_TIER:'paid',SENDAR_CAMPAIGNS_ENABLED:'1'};
  const call=(path,body,user='a')=>customerWorkspace({env,request:new Request('https://sendar.invalid/api/'+path,{method:body===undefined?'GET':'POST',headers:{Cookie:'relay_customer='+user.repeat(64),Origin:'https://sendar.invalid','Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})})});
  return {db,env,call};
 }

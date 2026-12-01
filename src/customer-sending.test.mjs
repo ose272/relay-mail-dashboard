@@ -10,7 +10,7 @@ import {customerSendTick} from '../functions/_lib/customer-send-tick.js';
 import {storeGmailThread} from '../functions/_lib/customer-gmail-inbox.js';
 import {customerWorkspace} from '../functions/_lib/customer-workspace.js';
 async function fixture({leads=4,accounts=2,cap=40}={}){
- const db=createTestDb(),now=new Date().toISOString(),key=base64url(crypto.getRandomValues(new Uint8Array(32))),env={DB:db,APP_USAGE_TIER:'paid',GOOGLE_CLIENT_ID:'unit-client',GOOGLE_CLIENT_SECRET:'unit-secret',GOOGLE_OAUTH_ENCRYPTION_KEY:key,BACKGROUND_CRON_SECRET:'unit-cron'},user={id:'a',email:'owner@invalid.test',workspace_id:'a'},ctx={calls:[],mode:'ok',gate:null};
+ const db=createTestDb(),now=new Date().toISOString(),key=base64url(crypto.getRandomValues(new Uint8Array(32))),env={DB:db,APP_USAGE_TIER:'paid',SENDAR_CAMPAIGNS_ENABLED:'1',GOOGLE_CLIENT_ID:'unit-client',GOOGLE_CLIENT_SECRET:'unit-secret',GOOGLE_OAUTH_ENCRYPTION_KEY:key,BACKGROUND_CRON_SECRET:'unit-cron'},user={id:'a',email:'owner@invalid.test',workspace_id:'a'},ctx={calls:[],mode:'ok',gate:null};
  for(const id of ['a','b']){db.sqlite.prepare('INSERT INTO auth_users(id,email,display_name,password_hash,created_at) VALUES(?,?,?,?,?)').run(id,id+'@invalid.test',id,'unit',now);db.sqlite.prepare('INSERT INTO auth_workspaces(id,owner_user_id,name,created_at) VALUES(?,?,?,?)').run(id,id,id,now);db.sqlite.prepare('INSERT INTO auth_sessions(token_hash,user_id,created_at,expires_at) VALUES(?,?,?,?)').run(await digest(id.repeat(64)),id,now,new Date(Date.now()+3600000).toISOString());}
  for(let i=0;i<accounts;i++){const token=await encryptCredential('google-mailbox:a:sub'+i,'unit-access-'+i,key);db.sqlite.prepare('INSERT INTO customer_google_mailboxes(id,workspace_id,google_sub,email,refresh_ciphertext,access_ciphertext,access_expires_at,granted_scopes,connected_at,updated_at,cap) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run('m'+i,'a','sub'+i,'sender'+i+'@invalid.test',token,token,new Date(Date.now()+3600000).toISOString(),'https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send',now,now,cap);}
  db.sqlite.prepare('INSERT INTO customer_plans(id,workspace_id,name,subject,body,created_at) VALUES(?,?,?,?,?,?)').run('p','a','Plan','Hello {{name}}','Hi {{name}}, about {{store}}.',now);
@@ -18,7 +18,7 @@ async function fixture({leads=4,accounts=2,cap=40}={}){
  for(let i=0;i<leads;i++)db.sqlite.prepare('INSERT INTO customer_leads(id,workspace_id,batch_id,email,name,store,created_at) VALUES(?,?,?,?,?,?,?)').run('lead'+String(i).padStart(5,'0'),'a','batch','lead'+i+'@invalid.test','Person '+i,'Shop '+i,now);
  const fetcher=async(url,init={})=>{if(url==='https://oauth2.googleapis.com/revoke')return new Response(null,{status:200});assert.equal(url,'https://gmail.googleapis.com/gmail/v1/users/me/messages/send');assert.equal(init.redirect,'manual');const payload=JSON.parse(init.body),mime=Buffer.from(payload.raw,'base64url').toString();ctx.calls.push({mime,payload});if(ctx.gate)await ctx.gate;if(ctx.mode==='timeout')throw Error('No transport confirmation');if(ctx.mode==='server')return Response.json({error:{message:'unit'}},{status:503});if(ctx.mode==='throttle')return Response.json({error:{message:'unit'}},{status:429});if(ctx.mode==='reject')return Response.json({error:{message:'unit'}},{status:403});return Response.json({id:'gmail-'+ctx.calls.length,threadId:payload.threadId||'provider-thread'});};
  const start=()=>startCustomerCampaign({env,db,user});
- const prepare=id=>prepareCustomerCampaign(db,'a',id);
+ const prepare=id=>prepareCustomerCampaign(db,'a',id,env);
  const dispatch=id=>dispatchCustomerDelivery({env,db,fetcher,id,workspaceId:'a'});
  const reply=body=>sendCustomerReply({env,db,fetcher,user,body});
  const tick=()=>customerSendTick({env,fetcher,request:new Request('https://sendar.invalid/api/internal/customer-send-tick',{method:'POST',headers:{Authorization:'Bearer unit-cron'}})});
@@ -122,5 +122,19 @@ test('direct contact messages queue at sender capacity and queued opt-outs cance
 });
 test('unconfirmed direct messages cannot be resent and review scope remains enforced',async()=>{
  const f=await fixture();try{f.ctx.mode='timeout';const body=contactBody();assert.equal((await f.api('contacts/message',body)).status,409);assert.equal((await f.api('contacts/message',body)).status,409);assert.equal((await f.api('contacts/message',contactBody())).status,409);assert.equal(f.ctx.calls.length,1);f.env.GOOGLE_MODIFY_REVIEW_EMAIL='review@invalid.test';assert.equal((await f.api('contacts/message',contactBody({contactId:'lead00001'}))).status,403);assert.equal(f.ctx.calls.length,1);
+ }finally{f.db.sqlite.close();}
+});
+
+test('inbox-only mode blocks campaign entry points and preparation without losing queued history',async()=>{
+ const f=await fixture();try{const run=await f.start();delete f.env.SENDAR_CAMPAIGNS_ENABLED;await assert.rejects(()=>f.start(),/disabled/);await assert.rejects(()=>prepareCustomerCampaign(f.db,'a',run.campaignId,f.env),/disabled/);for(const path of ['sending/start','campaign/prepare','campaign/resume-pending','template'])assert.equal((await f.api(path,{campaignId:run.campaignId})).status,409);assert.equal((await f.api('sending/status')).status,409);const state=await (await f.api('state')).json();assert.equal(state.capabilities.campaignSending,false);assert.deepEqual(state.campaigns,[]);assert.deepEqual(state.templates,[]);await f.tick();assert.equal(f.db.sqlite.prepare('SELECT status FROM customer_campaigns').get().status,'Preparing');assert.equal(f.db.sqlite.prepare('SELECT COUNT(*) n FROM customer_outbox').get().n,0);assert.equal(f.ctx.calls.length,0);
+ }finally{f.db.sqlite.close();}
+});
+test('inbox-only mode holds existing campaign deliveries but continues queued individual messages',async()=>{
+ const f=await fixture();try{const run=await f.start();await f.prepare(run.campaignId);const job=f.db.sqlite.prepare('SELECT id FROM customer_outbox LIMIT 1').get();delete f.env.SENDAR_CAMPAIGNS_ENABLED;assert.equal((await f.dispatch(job.id)).disabled,true);f.ctx.mode='throttle';const result=await (await f.api('contacts/message',contactBody({mailboxId:'m1'}))).json();assert.equal(result.queued,true);f.ctx.mode='ok';f.db.sqlite.exec("UPDATE customer_google_mailboxes SET send_retry_after=NULL;UPDATE customer_outbox SET retry_after='0000' WHERE campaign_id IS NULL");const tick=await (await f.tick()).json();assert.equal(tick.sent,1);assert.equal(tick.attempted,1);assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM customer_outbox WHERE campaign_id IS NOT NULL AND status='queued'").get().n,4);assert.equal(f.ctx.calls.length,2);
+ }finally{f.db.sqlite.close();}
+});
+
+test('inbox-only mode keeps replies working and explicit deletion cancels hidden campaign work',async()=>{
+ const f=await fixture();try{const thread=await f.thread();const run=await f.start();await f.prepare(run.campaignId);delete f.env.SENDAR_CAMPAIGNS_ENABLED;const response=await f.api('reply',{id:thread,text:'An individual reply',requestId:crypto.randomUUID()});assert.equal(response.status,200);assert.equal((await response.json()).sent,true);assert.equal(f.ctx.calls.length,1);const removed=await f.api('account/delete',{confirmation:'DELETE'});assert.equal(removed.status,200);assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM customer_campaigns WHERE workspace_id='a'").get().n,0);assert.equal(f.db.sqlite.prepare("SELECT COUNT(*) n FROM customer_outbox WHERE workspace_id='a'").get().n,0);assert.equal(f.ctx.calls.length,1);
  }finally{f.db.sqlite.close();}
 });

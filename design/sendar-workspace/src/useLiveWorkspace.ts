@@ -1,3 +1,4 @@
+import {BULK_FEATURES_ENABLED} from './lib/contact-features';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {api,ApiError,importWithProgress,type ImportProgress} from './lib/api';
 import {runSyncPool} from './lib/sync-pool';
@@ -13,17 +14,17 @@ export function useLiveWorkspace(page:string){
  const data=useRef(state);data.current=state;const lock=useRef(false),syncLock=useRef(false),healthLock=useRef(false),requestIds=useRef(new Map<string,string>()),selection=useRef<string|null>(null),readPoll=useRef(false);
  const report=useCallback((e:unknown)=>{setError(e instanceof Error?e.message:'The request could not be completed.');if(e instanceof ApiError&&e.status===401)location.assign('/sendar/signin');},[]);
  const refresh=useCallback(async()=>{const result=await api('state');setState(result);setLoaded(true);return result;},[]);
- const refreshActivity=useCallback(async()=>setDaily(await api('workspace/activity?days=14')),[]);
+ const refreshActivity=useCallback(async()=>{if(BULK_FEATURES_ENABLED)setDaily(await api('workspace/activity?days=14'));},[]);
  const refreshEngagement=useCallback(async()=>setEngagement(await api('analytics?scope=all')),[]);
  useEffect(()=>{void Promise.all([refresh(),refreshActivity()]).catch(report);},[refresh,refreshActivity,report]);
- useEffect(()=>{if(!loaded||!['Overview','Analytics'].includes(page))return;const timer=setInterval(()=>{if(!document.hidden)void refreshActivity().catch(report);},60000);return()=>clearInterval(timer);},[loaded,page,refreshActivity,report]);
- useEffect(()=>{if(loaded&&page==='Analytics')void refreshEngagement().catch(report);},[loaded,page,refreshEngagement,report]);
+ useEffect(()=>{if(!BULK_FEATURES_ENABLED||!loaded||!['Overview','Analytics'].includes(page))return;const timer=setInterval(()=>{if(!document.hidden)void refreshActivity().catch(report);},60000);return()=>clearInterval(timer);},[loaded,page,refreshActivity,report]);
+ useEffect(()=>{if(BULK_FEATURES_ENABLED&&loaded&&page==='Analytics')void refreshEngagement().catch(report);},[loaded,page,refreshEngagement,report]);
  const latest=state.campaigns.find((c:any)=>c.name==='Direct send'&&!['Cancelled','Superseded','Complete'].includes(c.status));
- useEffect(()=>{if(!loaded||!['Overview','Sending'].includes(page))return;let stopped=false,lastActivity=0;
+ useEffect(()=>{if(!BULK_FEATURES_ENABLED||!loaded||!['Overview','Sending'].includes(page))return;let stopped=false,lastActivity=0;
   const poll=async()=>{if(stopped||document.hidden||readPoll.current)return;readPoll.current=true;try{const full=page==='Sending'&&Date.now()-lastActivity>30000;const result=await api(full?'sending/status':'sending/status?summary=1');if(stopped)return;if(full){setRecords(result.deliveries||[]);lastActivity=Date.now();}setState((previous:any)=>{const runs=result.runs||[];return{...previous,campaigns:previous.campaigns.map((old:any)=>{const row=runs.find((r:any)=>r.id===old.id);return row?{...old,...row}:old;})};});}catch(e){if(!stopped)report(e);}finally{readPoll.current=false;}};
   void poll();if(!latest||!['Sending','Scheduled','Preparing'].includes(latest.status))return()=>{stopped=true;};const timer=setInterval(()=>void poll(),latest.status==='Scheduled'?60000:5000);return()=>{stopped=true;clearInterval(timer);};
  },[loaded,page,latest?.id,latest?.status,report]);
- useEffect(()=>{if(!loaded||latest?.status!=='Preparing')return;let stopped=false,timer:ReturnType<typeof setTimeout>;const advance=async()=>{if(stopped)return;try{if(!document.hidden)await api('campaign/prepare',{campaignId:latest.id});if(!stopped){await refresh();timer=setTimeout(advance,500);}}catch(e){if(!stopped)report(e);}};void advance();return()=>{stopped=true;clearTimeout(timer);};},[loaded,latest?.id,latest?.status,refresh,report]);
+ useEffect(()=>{if(!BULK_FEATURES_ENABLED||!loaded||latest?.status!=='Preparing')return;let stopped=false,timer:ReturnType<typeof setTimeout>;const advance=async()=>{if(stopped)return;try{if(!document.hidden)await api('campaign/prepare',{campaignId:latest.id});if(!stopped){await refresh();timer=setTimeout(advance,500);}}catch(e){if(!stopped)report(e);}};void advance();return()=>{stopped=true;clearTimeout(timer);};},[loaded,latest?.id,latest?.status,refresh,report]);
  const run=useCallback(async<T,>(work:()=>Promise<T>):Promise<T>=>{if(lock.current)throw new Error('Wait for the current change to finish.');lock.current=true;setBusy(true);setError('');try{const result=await work();try{await refresh();await refreshActivity();}catch(e){setError('Saved, but refreshing failed. Reload before repeating this action. '+(e as Error).message);}return result;}catch(e){report(e);throw e;}finally{lock.current=false;setBusy(false);}},[refresh,refreshActivity,report]);
  const openThread=useCallback(async(id:string|null)=>{selection.current=id;setSelectedId(id);setDetail(null);if(!id)return;setConversationLoading(true);try{const r=await api('thread?id='+encodeURIComponent(id));if(selection.current!==id)return;setDetail(r.thread);if(r.thread.unread){await api('thread/update',{id,unread:false});setState((p:any)=>({...p,threads:p.threads.map((t:any)=>t.id===id?{...t,unread:false}:t)}));}}catch(e){report(e);}finally{if(selection.current===id)setConversationLoading(false);}},[report]);
  const updateThread=async(id:string,updates:any)=>{await run(()=>api('thread/update',{id,...updates}));if(selection.current===id&&!updates.unread)await openThread(id);};

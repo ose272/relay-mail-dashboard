@@ -1,3 +1,4 @@
+import {campaignsEnabled} from './sendar-features.js';
 import {suppressCustomerRecipient} from './customer-consent.js';
 import {campaignList,startCustomerCampaign,prepareCustomerCampaign,controlCustomerCampaign,sendCustomerReply,sendCustomerContactMessage} from './customer-sending.js';
 import {customerThreads,syncCustomerMailbox,updateCustomerThread,MailError} from './customer-gmail-inbox.js';
@@ -12,7 +13,7 @@ const json=(status,body)=>Response.json(body,{status,headers:{'Cache-Control':'n
 class WorkspaceError extends Error{constructor(status,message){super(message);this.status=status;}}
 const required=(value,max=100)=>{if(typeof value!=='string'||!value.trim()||value.length>max)throw new WorkspaceError(400,'Check the required fields.');return value.trim();};
 const optional=(value,max)=>{if(value===undefined)return '';if(typeof value!=='string'||value.length>max)throw new WorkspaceError(400,'A field is too long.');return value;};
-async function state(db,user,url){
+async function state(db,user,url,env){
  const ws=user.workspace_id,settings=Object.fromEntries((await db.prepare('SELECT key,value FROM customer_workspace_settings WHERE workspace_id=?').bind(ws).all()).results.map(r=>[r.key,r.value]));
  const mailboxes=(await db.prepare("SELECT id,email,google_sub,status,checked_at,last_check_status,connected_at,last_sync_at,send_retry_after,cap,paused FROM customer_google_mailboxes WHERE workspace_id=? AND status<>'disconnected' ORDER BY connected_at DESC LIMIT 1000").bind(ws).all()).results;
  const cutoff=new Date(Date.now()-SEND_WINDOW_MS).toISOString();
@@ -22,11 +23,11 @@ async function state(db,user,url){
  for(let i=0;i<hashes.length;i+=80){const chunk=hashes.slice(i,i+80),rows=(await db.prepare('SELECT sender_hash,COUNT(*) AS total FROM customer_retained_send_usage WHERE sender_hash IN('+chunk.map(()=>'?').join(',')+') AND used_at>? GROUP BY sender_hash').bind(...chunk,cutoff).all()).results;for(const r of rows)retainedUsage.set(r.sender_hash,Number(r.total));}
  const accounts=mailboxes.map((row,i)=>({id:row.id,email:row.email,cap:row.cap,used:Number(usage.find(u=>u.google_sub===row.google_sub)?.used||0)+(retainedUsage.get(hashes[i])||0)+Number(sentUsage.find(u=>u.sender_hash===hashes[i])?.used||0),paused:!!row.paused,connection:row.status==='connected'?'Connected':'Reconnect required',hasCredentials:row.status==='connected',healthStatus:row.last_check_status==='ok'?'Healthy':row.status==='reconnect_required'?'Needs attention':'Unknown',healthCheckedAt:row.checked_at,healthMessage:row.status==='reconnect_required'?'Reconnect this mailbox to restore access.':'',lastSyncAt:row.last_sync_at,retryAfter:row.send_retry_after}));
 
- const templates=(await db.prepare('SELECT id,name,subject,body,description,archived_at AS archivedAt FROM customer_plans WHERE workspace_id=? ORDER BY created_at DESC,id LIMIT 1000').bind(ws).all()).results;
+ const templates=campaignsEnabled(env)?(await db.prepare('SELECT id,name,subject,body,description,archived_at AS archivedAt FROM customer_plans WHERE workspace_id=? ORDER BY created_at DESC,id LIMIT 1000').bind(ws).all()).results:[];
  const cursor=url.searchParams.get('leadCursor');const leads=(await db.prepare("SELECT l.id,l.email,l.name,l.store,CASE WHEN EXISTS(SELECT 1 FROM customer_suppressions s WHERE s.workspace_id=l.workspace_id AND s.email=l.email COLLATE NOCASE) THEN 'Unsubscribed' ELSE l.status END AS status FROM customer_leads l WHERE l.workspace_id=? "+(cursor?'AND l.id>? ':'')+'ORDER BY l.id LIMIT 101').bind(ws,...(cursor?[cursor]:[])).all()).results;
  const count=await db.prepare('SELECT COUNT(*) AS active FROM customer_leads WHERE workspace_id=?').bind(ws).first();
  const batches=(await db.prepare('SELECT id,file_name AS fileName,created_at AS createdAt,imported_count AS importedCount,duplicate_count AS duplicateCount,invalid_count AS invalidCount,status,consent_confirmed AS consentConfirmed,consent_business AS consentBusiness,consent_source AS consentSource,consent_at AS consentAt,(SELECT COUNT(*) FROM customer_leads l WHERE l.workspace_id=b.workspace_id AND l.batch_id=b.id) AS leadCount FROM customer_lead_batches b WHERE workspace_id=? ORDER BY created_at DESC LIMIT 100').bind(ws).all()).results;
- return {customerWorkspace:true,capabilities:{campaignSending:true,inbox:true,moveToTrash:true,replies:true},workspaceName:user.workspace_name,profileName:user.display_name,cap:Number(settings.cap||40),includeSpamFolders:settings.includeSpamFolders==='true',openTracking:false,linkTracking:false,healthNotificationEmail:settings.healthNotificationEmail||'',accounts,templates,campaigns:await campaignList(db,ws),threads:await customerThreads(db,ws),healthEvents:[],leadImportBatches:batches,leads:leads.slice(0,100),leadCounts:{active:count.active,archived:0},leadPage:{hasMore:leads.length>100,nextCursor:leads.length>100?leads[99].id:null}};
+ return {customerWorkspace:true,capabilities:{campaignSending:campaignsEnabled(env),inbox:true,moveToTrash:true,replies:true},workspaceName:user.workspace_name,profileName:user.display_name,cap:Number(settings.cap||40),includeSpamFolders:settings.includeSpamFolders==='true',openTracking:false,linkTracking:false,healthNotificationEmail:settings.healthNotificationEmail||'',accounts,templates,campaigns:campaignsEnabled(env)?await campaignList(db,ws):[],threads:await customerThreads(db,ws),healthEvents:[],leadImportBatches:batches,leads:leads.slice(0,100),leadCounts:{active:count.active,archived:0},leadPage:{hasMore:leads.length>100,nextCursor:leads.length>100?leads[99].id:null}};
 }
 async function importLeads(db,user,body,flush){
  const text=optional(body.text,2000000),name=required(body.fileName,200),parsed=parseLeads(text);
@@ -60,9 +61,10 @@ export async function customerWorkspace({request,env,fetcher=fetch}){
   const initial=await readUsageDay(env.DB,day),budgets=usageBudgets(env);if(initial.rows_read>=budgets.reads||write&&initial.rows_written>=budgets.writes)return json(503,{error:'Application safety budget reached. Retry after reset.'});
   meter=meteredD1(env.DB,initial,budgets);const db=meter.db,ws=user.workspace_id;
   let body={};if(write){const raw=await request.text();if(raw.length>2100000)throw new WorkspaceError(413,'Request too large.');try{body=JSON.parse(raw);}catch{throw new WorkspaceError(400,'Invalid request.');}if(!body||typeof body!=='object'||Array.isArray(body))throw new WorkspaceError(400,'Invalid request.');}
-  if(path==='state'&&!write)return json(200,await state(db,user,url));
+  if(!campaignsEnabled(env)&&(path==='analytics'||path==='sending/start'||path==='sending/status'||path.startsWith('template')||path.startsWith('campaign/')&&path!=='campaign/cancel'))throw new WorkspaceError(409,'Campaigns and bulk sending are currently disabled.');
+  if(path==='state'&&!write)return json(200,await state(db,user,url,env));
   if(path==='sending/start'&&write)return json(200,await startCustomerCampaign({env,db,user}));
-  if(path==='campaign/prepare'&&write)return json(200,await prepareCustomerCampaign(db,ws,body.campaignId));
+  if(path==='campaign/prepare'&&write)return json(200,await prepareCustomerCampaign(db,ws,body.campaignId,env));
   if(['campaign/pause','campaign/cancel','campaign/resume-pending'].includes(path)&&write)return json(200,await controlCustomerCampaign(db,ws,body,path==='campaign/pause'?'pause':path==='campaign/cancel'?'cancel':'resume'));
   if(path==='contacts/message'&&write)return json(200,await sendCustomerContactMessage({env,db,user,body,fetcher}));
   if(path==='reply'&&write)return json(200,await sendCustomerReply({env,db,user,body,fetcher}));
@@ -71,11 +73,13 @@ export async function customerWorkspace({request,env,fetcher=fetch}){
   if(path==='thread/update'&&write)return json(200,await updateCustomerThread({env,db,user,body,fetcher}));
   if(path==='mail/sync'&&write)return json(200,await syncCustomerMailbox({env,db,user,body,fetcher}));
   if(path==='account/delete'&&write){
-   const active=await db.prepare("SELECT 1 AS active FROM customer_campaigns WHERE workspace_id=? AND status IN('Preparing','Sending','Scheduled','User paused','Needs review') LIMIT 1").bind(ws).first();if(active)throw new WorkspaceError(409,'Cancel the active campaign before deleting your account.');
+   const active=await db.prepare("SELECT 1 AS active FROM customer_campaigns WHERE workspace_id=? AND status IN('Preparing','Sending','Scheduled','User paused','Needs review') LIMIT 1").bind(ws).first();if(active&&campaignsEnabled(env))throw new WorkspaceError(409,'Cancel the active campaign before deleting your account.');
    if(body.confirmation!=='DELETE')throw new WorkspaceError(400,'Type DELETE to confirm account deletion.');
    const session=await db.prepare('SELECT created_at FROM auth_sessions WHERE token_hash=? AND user_id=?').bind(await digest(readCustomerCookie(request)),user.id).first();
    if(!session||Date.parse(session.created_at)<Date.now()-900000)throw new WorkspaceError(409,'Sign out and sign in again before deleting your account.');
-   if(await db.prepare("SELECT 1 AS busy FROM customer_test_deliveries WHERE workspace_id=? AND status='sending' LIMIT 1").bind(ws).first())throw new WorkspaceError(409,'An email is still in flight. Wait for its result before deleting your account.');
+   if(await db.prepare("SELECT 1 AS busy FROM customer_test_deliveries WHERE workspace_id=? AND status='sending' UNION ALL SELECT 1 FROM customer_outbox WHERE workspace_id=? AND status='sending' LIMIT 1").bind(ws,ws).first())throw new WorkspaceError(409,'An email is still in flight. Wait for its result before deleting your account.');
+   // Explicit account deletion also authorizes cancellation of held campaign work.
+   if(!campaignsEnabled(env)){const held=(await db.prepare("SELECT id FROM customer_campaigns WHERE workspace_id=? AND status IN('Preparing','Sending','Scheduled','User paused','Needs review')").bind(ws).all()).results;for(const run of held)await controlCustomerCampaign(db,ws,{campaignId:run.id},'cancel');}
    const rows=(await db.prepare("SELECT id FROM customer_google_mailboxes WHERE workspace_id=? AND status<>'disconnected' LIMIT 1001").bind(ws).all()).results;
    if(rows.length>1000)throw new WorkspaceError(409,'Contact support to delete this large workspace.');
    // Revoke in bounded groups; token values never leave the OAuth handler.
@@ -89,6 +93,7 @@ export async function customerWorkspace({request,env,fetcher=fetch}){
   if(path==='analytics'&&!write){const plans=(await db.prepare("SELECT d.plan_id AS id,MAX(d.plan_name) AS name,COUNT(*) AS delivered,SUM(EXISTS(SELECT 1 FROM customer_mail_threads t WHERE t.workspace_id=d.workspace_id AND t.mailbox_id=d.mailbox_id AND lower(t.email)=lower(d.recipient) AND t.inbound_at>d.sent_at)) AS replies FROM customer_outbox d WHERE d.workspace_id=? AND d.campaign_id IS NOT NULL AND d.status='sent' GROUP BY d.plan_id").bind(ws).all()).results.map(p=>({...p,opens:0,clicks:0,openTracked:0,clickTracked:0}));return json(200,{plans,delivered:plans.reduce((n,p)=>n+p.delivered,0),replies:plans.reduce((n,p)=>n+p.replies,0),opens:0,clicks:0,openTracked:0,clickTracked:0,trackingAvailable:false});}
   if(path==='usage'&&!write)return json(403,{error:'Infrastructure usage is private to the service owner.'});
   if(path==='leads/suppress'&&write){const lead=await db.prepare('SELECT email FROM customer_leads WHERE id=? AND workspace_id=?').bind(required(body.id),ws).first();if(!lead)throw new WorkspaceError(404,'Contact not found.');await suppressCustomerRecipient(db,ws,lead.email,'workspace-owner');return json(200,{ok:true});}
+  if(path==='import/progress'&&write&&body.purpose!=='contacts'&&!campaignsEnabled(env))throw new WorkspaceError(409,'Bulk marketing imports are currently disabled.');
   if(path==='import/progress'&&write){const response=await importLeads(db,user,body,()=>meter.flush(day).catch(()=>{}));streaming=true;return response;}
   if(['template','template/update','template/status','template/delete'].includes(path)&&write){
    const id=path==='template'?crypto.randomUUID():required(body.id),prior=path==='template'?null:await db.prepare('SELECT id FROM customer_plans WHERE id=? AND workspace_id=?').bind(id,ws).first();if(path!=='template'&&!prior)throw new WorkspaceError(404,'Plan not found.');
