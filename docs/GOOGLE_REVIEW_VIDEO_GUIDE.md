@@ -1,53 +1,29 @@
-# Sendar Google verification video
+# Sendar inbox-management verification video
 
-Record the final deployed Sendar interface at https://sendar.com.de using English consent screens. Use only mailboxes and contacts you control and have permission to use for this demonstration. This guide does not authorize the coding agent to send mail or submit a verification response.
+Updated 1 December 2026. Record the current deployed interface at https://sendar.com.de. This guide does not authorize an agent to send email, share credentials or submit a review. Only use accounts, conversations and test recipients you control.
 
-## Before recording
+## Prepare
 
-1. In Google Auth Platform for project `sendar-515813`, open Data Access. Remove redundant `gmail.send` and any `gmail.readonly` entry. Keep `gmail.modify` and the identity permissions used by sign-in (`openid`, `userinfo.email`, `userinfo.profile`). The app now requests only `openid`, `email` and `gmail.modify` for mailbox connections; profile is used by Google sign-in separately. `gmail.modify` includes sending. Update its justification to mention unified inbox, context from Sent messages, replies, read/archive actions, confirmed Trash and permission-based campaigns.
-2. Keep the same OAuth web client. Do not show its client secret, downloaded JSON, browser cookies, tokens, app passwords, private client mail or billing information in the video. Google reviewers must be able to see the app identity, consent screen and requested permissions; do not blur those details.
-3. Use `support.sendar@gmail.com` for both Sendar sign-in and the connected Google mailbox, matching the current review gate. Create a small demonstration contact file using only your own opted-in test addresses. For marketing consent, record the real business name, actual consent source and date. Never invent evidence or use real customer lists for the demonstration.
-4. Disconnect/revoke only the demonstration mailbox's Sendar grant if a fresh consent screen is needed, then reconnect during recording. Existing grants can retain old scopes, so a fresh review grant helps the visible permission list match the minimized request. Do not disconnect the separate Relay Mail app-password accounts.
-5. Arrange reviewer access before saying the app is fully accessible. The current Gmail features are allowlisted to the designated review user. A Sendar demo login is distinct from a Gmail password. Never share your Gmail password, recovery codes or OAuth JSON. Ask Google which reviewer identity/access method they require if their own account needs allowlisting.
+1. In project sendar-515813, match Data Access to the deployed flows: identity scopes openid/userinfo.email/userinfo.profile, plus gmail.modify for mailbox access. Remove redundant gmail.send and gmail.readonly if present. Select Email client and use GOOGLE_VERIFICATION_FIELDS.md for the scope explanation.
+2. The current Gmail review gate requires support.sendar@gmail.com as both the Sendar user and connected mailbox. Arrange separate reviewer access with Google before claiming reviewers can access all features. Do not share Gmail passwords, recovery codes, client JSON, OAuth tokens or cookies.
+3. Prepare a disposable conversation and a controlled recipient. To demonstrate choosing between senders, a second authorized review mailbox needs to be configured first; do not claim a one-mailbox recording proves a two-account flow. Do not bypass the current review gate.
+4. If old permissions remain, disconnect and revoke only the test mailbox's Sendar grant, then show fresh consent. Do not disturb the separate Relay Mail app-password accounts.
+5. Use English screens/narration or clear English captions. Do not hide app identity, scope names, consent or any unverified-app screen. Avoid recording passwords and private customer data.
 
-## Suggested recording, about 6–9 minutes
+## Record, about 5-8 minutes
 
-### 1. Introduce the app
+1. Open the public homepage, Privacy, Terms and deletion information signed out. Say: Sendar helps users manage multiple connected Gmail inboxes from one interface, add contacts, compose individual messages from a chosen mailbox and reply to conversations. Campaigns and bulk sending are disabled in this release.
+2. Show signing into Sendar, then separately Accounts -> Connect Google mailbox. Show the full consent flow, app name and gmail.modify permission. Signing in alone does not grant Gmail access. Explain what the Gmail permission enables.
+3. Show the connected account and sync. Open a controlled conversation, show messages from both sides including Sent-side context, and submit one authorized reply. Confirm its result in Gmail and refresh/sync Sendar. Explain that replies use the conversation's receiving mailbox.
+4. Open Contacts -> Add contact. Enter a controlled email, optional name and company/store. Click the saved name/email, show the From selector, enter a subject and individual message, choose the authorized mailbox and send. Show the received result and Sent folder. Explain that Sendar does not automatically distribute messages among connected accounts. Do not show file import, campaigns, campaign drafts, open-rate analytics or bulk sending as currently available.
+5. With a disposable conversation, demonstrate read/unread, archive/unarchive and confirmed Move to Trash. Explain that Trash is not immediate permanent deletion. If demonstrating optional Spam sync, use a controlled example and show the option accurately.
+6. Show Accounts -> Disconnect and Settings -> Delete account, including their confirmations. Use a disposable account if completing deletion; otherwise say you are showing the confirmation rather than claiming deletion occurred. Explain that disconnect removes stored authorization and attempts revocation; deleting Sendar does not remove Gmail's existing messages. Minimal pseudonymous send usage remains until the rolling 10-hour window expires and hourly cleanup runs.
+7. Show the privacy page's data access/use, Google/Cloudflare processing, token encryption, retention/deletion, prohibited advertising/AI uses and Limited Use statement. Do not call these disclosures proof of a completed CASA assessment.
 
-Open the public homepage, Privacy and Terms links without signing in. Say:
+## Upload and review
 
-> Sendar helps users manage their connected Gmail accounts from one interface. They can import contacts for easy access, read and reply to conversations, and manage customer relationships. Users may also send permission-based marketing to contacts who opted in to receive messages from their business.
+Upload as Public or Unlisted on YouTube, without age/sign-in restrictions; verify the link signed out. Include every OAuth client assigned to the project that uses the submitted flows. Replace the old Console video link only after the new video is ready. Keep the current request pending rather than using a placeholder link or claiming the old recording matches.
 
-Explain that Sendar is independent of Google and does not operate a standalone mail service as part of this submission.
+Before replying to Google's email, resolve reviewer access and confirm the actual CASA status. Google describes security assessment as the final step of restricted-scope review and says the team will contact you when it is time to initiate it. Sendar stores restricted Gmail data server-side; disabling campaigns does not eliminate assessment requirements.
 
-### 2. Show sign-in and mailbox consent separately
-
-Sign in to Sendar. Open Accounts and click Connect Google mailbox. Show the full Google consent flow in English, including the app name and Gmail modification permission. If Google displays the unverified-app screen for your test grant, include it rather than editing it out. Explain that signing in identifies the Sendar user; connecting a mailbox separately grants Gmail access.
-
-Complete consent and show the connected mailbox in Accounts. Do not capture passwords or secret values. Do not claim that the app has public approval already.
-
-### 3. Demonstrate the email-client functions
-
-Use a test conversation with messages on both sides. Sync Inbox, open the conversation, show the Sent-side context, and reply to your own test address from the dashboard. Show the message in Gmail and the response in Sendar after syncing. Demonstrate mark read, archive, and confirmed Move to Trash using a disposable test conversation. Explain that Trash is not immediate permanent deletion.
-
-### 4. Demonstrate contacts and consent
-
-Import a tiny file as contacts for reference. Show it in Contacts and explain that this does not enroll contacts in campaigns. Then import your test contacts with business-specific marketing consent: business, source/reference, date and confirmation. Show the recorded evidence in the batch list. Clarify that these are owner-supplied records, not independent proof verified by Sendar.
-
-### 5. Demonstrate authorized sending and unsubscribe
-
-Create a small draft and start a campaign to only your controlled, opted-in test recipients. Show the sender, recipient and actual delivery result. Explain caps, provider holds and uncertainty protection. Do not claim a send acknowledgment proves Inbox placement.
-
-In the received message, show the visible unsubscribe footer. Open it: GET displays a confirmation and does not change preferences. Click Unsubscribe, show the saved result, and demonstrate that the contact is marked Unsubscribed in Contacts. Explain that queued/future campaigns to that address are blocked and reimport does not remove the suppression. Alternatively demonstrate the Contacts unsubscribe action. Do not start a large campaign merely to prove the block.
-
-### 6. Demonstrate user control
-
-Show Disconnect under Accounts and Delete account under Settings. Use a disposable Sendar account if actually deleting it; otherwise show the confirmation step and explain it accurately. Disconnect removes saved authorization tokens and attempts grant revocation; it does not erase Gmail or retract sent messages. Account deletion removes the workspace, with minimal pseudonymous quota timestamps retained until the ten-hour window expires and hourly cleanup runs.
-
-## Upload and submission
-
-Upload the video to YouTube as Unlisted or Public. Do not use Private, age restrictions, or a sign-in-required sharing setting. Open its link in a signed-out/private browser to confirm that Google can watch it. Set clear English narration or captions. Include every OAuth client assigned to the submitted project that actually uses these flows; verify the Console client inventory yourself rather than assuming only one exists.
-
-Replace the old demo link in Google Auth Platform with this recording. Check that Branding URLs, scope justification and visible behavior match. Reply to Google's existing email thread with the new link and factual changes after arranging reviewer access. Do not claim CASA or a security assessment is complete: it has not been completed by this implementation. Google's guidance requires assessment for server-side storage/transmission of restricted Gmail data unless an applicable exemption is confirmed.
-
-References: [Google verification video requirements](https://support.google.com/cloud/answer/13464321), [Gmail scope descriptions and assessment requirement](https://developers.google.com/workspace/gmail/api/auth/scopes).
+References: https://developers.google.com/workspace/gmail/api/auth/scopes and https://support.google.com/cloud/answer/13465431.

@@ -1,31 +1,28 @@
-DRAFT — update the video link and resolve reviewer access before sending.
-This draft has not been emailed. It is an update, not a declaration that every review requirement is already complete.
+DRAFT - NOT SENT. Update the video and reviewer-access sections before sending. This is a factual progress update, not a declaration that every checklist item is complete.
 
 Hello Google Third Party Data Safety Team,
 
-Thank you for the guidance regarding Sendar, project sendar-515813 (project number 534327752832).
+Thank you for the checklist for Sendar, project sendar-515813 (project number 534327752832).
 
-Sendar helps users manage their connected Gmail accounts from one interface. Users can import contacts for easy access, view conversations with both incoming and Sent-side context, reply to messages, manage read/archive state and move selected conversations to Trash after confirmation. Gmail authorization is a separate user action from signing in to Sendar.
+We have updated the deployed Sendar release to focus on managing user-connected Gmail inboxes from one interface. Users may add individual contacts, view incoming and Sent-side conversation context, compose an individual message from a mailbox they select, reply from the conversation's receiving mailbox, mark conversations read or unread, archive/unarchive and move explicitly selected conversations to Trash after confirmation. Sign-in and mailbox authorization are separate actions.
 
-Sendar also supports permission-based marketing. Contacts imported for reference are not automatically enrolled in campaigns. Campaign eligibility requires recorded business-specific consent information: the business covered, source or evidence reference, date and the workspace owner's confirmation. These are user-supplied records. Marketing sends include an unsubscribe link; suppression is enforced before campaign dispatch and survives reimport. Sendar does not permit unsolicited commercial email, email warming or use of multiple accounts to bypass Google's restrictions.
+Campaigns, bulk sending, automatic distribution across accounts, marketing imports, reusable campaign drafts and campaign analytics are disabled in this release. Campaign work is blocked in customer API entry points, preparation, background selection and dispatch. Earlier queued campaign records and delivery history are retained privately; we have not represented retained data as deleted. The separate future mail-server concept is not part of the submitted Gmail application. Sendar does not permit unsolicited commercial email, email warming or evasion of provider limits.
 
-The requested Gmail permission has been minimized to gmail.modify, which covers the demonstrated read, send and modification functions. The redundant gmail.send request has been removed from the application's mailbox-connection flow. [Before sending: confirm Data Access in Cloud Console has also been updated.] Basic identity permissions support sign-in separately.
+The mailbox flow requests gmail.modify, plus openid/email identity permissions. The separate sign-in flow requests openid/email/profile. gmail.modify is required for the demonstrated read and mailbox-state operations and includes individual sending. The app does not request separate gmail.send, gmail.readonly or permanent-deletion permission. [Confirm that Console Data Access and a fresh test consent grant match before sending.]
 
-The public homepage, privacy policy and terms describe these functions and how data is accessed, used, stored, shared, protected and deleted:
+Current public disclosures:
 https://sendar.com.de/
 https://sendar.com.de/privacy
 https://sendar.com.de/terms
 https://sendar.com.de/delete-account
 
-Google API data is not sold, used for advertising, used to train AI/ML models or transferred to third-party AI/ML services. Our privacy policy includes the Google API Services User Data Policy Limited Use statement. Users can disconnect Google mailboxes and request deletion of their Sendar workspace.
+The privacy policy describes Google API access/use, Google and Cloudflare processing, encrypted authorization-token storage, authenticated workspace access, retention, disconnect and account deletion. Google API data is not sold, used for advertising or AI/ML model training, or transferred to third-party AI/ML services. The Google API Services User Data Policy Limited Use statement is published.
 
-Updated demonstration video: [INSERT THE NEW PUBLIC OR UNLISTED VIDEO LINK]
+Updated demonstration video: [INSERT THE NEW PUBLIC OR UNLISTED INBOX-ONLY VIDEO LINK; DO NOT SEND THIS PLACEHOLDER.]
 
-Review access: [INSERT THE AGREED APP-ONLY REVIEW ACCESS INSTRUCTIONS; DO NOT INCLUDE A GMAIL PASSWORD OR CLIENT SECRET.] Gmail features remain limited to the designated review identity while verification is pending. If your review requires a different test identity, please tell us the preferred secure process for arranging that access.
+Reviewer access: [INSERT ARRANGED APP-ONLY ACCESS INSTRUCTIONS. NEVER INCLUDE A GMAIL PASSWORD, TOKEN OR CLIENT SECRET.] Gmail actions are currently restricted to the designated review identity support.sendar@gmail.com. This gate must be addressed with the review team so reviewers have an agreed, working way to evaluate the integration.
 
-We have not completed a CASA security assessment. Please confirm the assessment steps and any assessment tier applicable to this application, which stores restricted Gmail conversation data on its server-side hosting.
-
-This submission covers Sendar's Gmail-management and permission-based marketing features. A possible future standalone mail service is not deployed or integrated into the submitted Gmail application.
+CASA has not been completed. Sendar stores restricted Gmail data on server-side hosting. Please advise the required assessment process and assurance level when the review reaches that stage. We are not claiming that removing campaign features exempts the application from assessment.
 
 Kind regards,
 Sendar
