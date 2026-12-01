@@ -32,13 +32,13 @@ Use a test conversation with messages on both sides. Sync Inbox, open the conver
 
 ### 4. Demonstrate contacts and consent
 
-Import a tiny file as contacts for reference. Show it in Leads and explain that this does not enroll contacts in campaigns. Then import your test contacts with business-specific marketing consent: business, source/reference, date and confirmation. Show the recorded evidence in the batch list. Clarify that these are owner-supplied records, not independent proof verified by Sendar.
+Import a tiny file as contacts for reference. Show it in Contacts and explain that this does not enroll contacts in campaigns. Then import your test contacts with business-specific marketing consent: business, source/reference, date and confirmation. Show the recorded evidence in the batch list. Clarify that these are owner-supplied records, not independent proof verified by Sendar.
 
 ### 5. Demonstrate authorized sending and unsubscribe
 
-Create a small scouting plan and start a campaign to only your controlled, opted-in test recipients. Show the sender, recipient and actual delivery result. Explain caps, provider holds and uncertainty protection. Do not claim a send acknowledgment proves Inbox placement.
+Create a small draft and start a campaign to only your controlled, opted-in test recipients. Show the sender, recipient and actual delivery result. Explain caps, provider holds and uncertainty protection. Do not claim a send acknowledgment proves Inbox placement.
 
-In the received message, show the visible unsubscribe footer. Open it: GET displays a confirmation and does not change preferences. Click Unsubscribe, show the saved result, and demonstrate that the contact is marked Unsubscribed in Leads. Explain that queued/future campaigns to that address are blocked and reimport does not remove the suppression. Alternatively demonstrate the Leads unsubscribe action. Do not start a large campaign merely to prove the block.
+In the received message, show the visible unsubscribe footer. Open it: GET displays a confirmation and does not change preferences. Click Unsubscribe, show the saved result, and demonstrate that the contact is marked Unsubscribed in Contacts. Explain that queued/future campaigns to that address are blocked and reimport does not remove the suppression. Alternatively demonstrate the Contacts unsubscribe action. Do not start a large campaign merely to prove the block.
 
 ### 6. Demonstrate user control
 

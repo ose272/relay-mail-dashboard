@@ -29,7 +29,7 @@ export function Icon({ name, className = '' }: { name: IconName; className?: str
 }
 export const navigation: { label: string; icon: IconName }[] = [
   { label: 'Overview', icon: 'grid' }, { label: 'Inbox', icon: 'inbox' }, { label: 'Sending', icon: 'send' },
-  { label: 'Leads', icon: 'users' }, { label: 'Scouting Plans', icon: 'plan' }, { label: 'Accounts', icon: 'accounts' },
+  { label: 'Contacts', icon: 'users' }, { label: 'Drafts', icon: 'plan' }, { label: 'Accounts', icon: 'accounts' },
   { label: 'Analytics', icon: 'chart' }, { label: 'Settings', icon: 'settings' },
 ];
 export const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-4 text-sm font-medium transition duration-200 hover:bg-[var(--hover)] active:scale-[0.97] disabled:cursor-not-allowed disabled:saturate-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 motion-reduce:transform-none';
