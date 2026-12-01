@@ -17,6 +17,28 @@ async function fixture(){
  const call=(path,body,user='a')=>customerWorkspace({env,request:new Request('https://sendar.invalid/api/'+path,{method:body===undefined?'GET':'POST',headers:{Cookie:'relay_customer='+user.repeat(64),Origin:'https://sendar.invalid','Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})})});
  return {db,env,call};
 }
+test('imports require prior sender-specific consent and preserve opt-outs across reimport',async()=>{
+ const f=await fixture();try{
+  const file={fileName:'opt-in.csv',text:'email,name\nconsented@invalid.test,Test contact'};
+  assert.equal((await f.call('import/progress',file)).status,400);
+  assert.equal(f.db.sqlite.prepare('SELECT COUNT(*) n FROM customer_lead_batches').get().n,0);
+  const consent={confirmed:true,business:'Test merchant',source:'Merchant newsletter opt-in record',at:'2026-01-01'};
+  await (await f.call('import/progress',{...file,consent})).text();
+  const before=await (await f.call('state')).json(),lead=before.leads[0];assert.equal(before.leadImportBatches[0].consentBusiness,'Test merchant');
+  assert.equal((await f.call('leads/suppress',{id:lead.id},'b')).status,404);
+  assert.equal((await f.call('leads/suppress',{id:lead.id})).status,200);
+  await (await f.call('import/progress',{...file,consent})).text();
+  assert.equal((await (await f.call('state')).json()).leads[0].status,'Unsubscribed');
+  assert.equal(f.db.sqlite.prepare('SELECT COUNT(*) n FROM customer_suppressions').get().n,1);
+ }finally{f.db.sqlite.close();}
+});
+test('contact-book imports stay private and do not assert marketing consent',async()=>{
+ const f=await fixture();try{
+  const r=await f.call('import/progress',{purpose:'contacts',fileName:'contacts.csv',text:'email,name\ncontact@invalid.test,Contact'});assert.equal(r.status,200);await r.text();
+  const state=await(await f.call('state')).json();assert.equal(state.leads.length,1);assert.equal(state.leadImportBatches[0].consentConfirmed,0);assert.equal(state.leadImportBatches[0].consentAt,null);
+  assert.equal((await(await f.call('state',undefined,'b')).json()).leads.length,0);
+ }finally{f.db.sqlite.close();}
+});
 test('new customers see real empty workspaces, private settings and plans; foreign IDs cannot be changed',async()=>{
  const f=await fixture();try{
   const r=await f.call('state'),raw=await r.text(),state=JSON.parse(raw);assert.equal(r.status,200);assert.equal(state.workspaceName,'a workspace');assert.deepEqual(state.accounts,[]);assert.doesNotMatch(raw,/private-legacy|unit-legacy-secret|ciphertext/);
@@ -32,7 +54,7 @@ test('new customers see real empty workspaces, private settings and plans; forei
 });
 test('streamed imports persist only to their owner, report actual duplicates and never delete another customer batch',async()=>{
  const f=await fixture();try{
-  const r=await f.call('import/progress',{fileName:'my-leads.csv',text:'email,name\none@invalid.test,One\ntwo@invalid.test,Two\none@invalid.test,Duplicate\nbad,Invalid'}),events=(await r.text()).trim().split('\n').map(JSON.parse),done=events.at(-1);assert.equal(done.phase,'complete');assert.equal(done.result.imported,2);assert.equal(done.result.duplicates,1);assert.equal(done.result.invalid,1);
+  const r=await f.call('import/progress',{consent:{confirmed:true,business:'Test business',source:'Synthetic signup form',at:'2026-01-01'},fileName:'my-leads.csv',text:'email,name\none@invalid.test,One\ntwo@invalid.test,Two\none@invalid.test,Duplicate\nbad,Invalid'}),events=(await r.text()).trim().split('\n').map(JSON.parse),done=events.at(-1);assert.equal(done.phase,'complete');assert.equal(done.result.imported,2);assert.equal(done.result.duplicates,1);assert.equal(done.result.invalid,1);
   assert.equal((await(await f.call('state')).json()).leads.length,2);assert.equal((await(await f.call('state',undefined,'b')).json()).leads.length,0);
   assert.equal((await f.call('import/batch/delete',{batchId:done.result.batchId},'b')).status,404);
   assert.equal((await f.call('import/batch/delete',{batchId:done.result.batchId})).status,200);assert.equal((await(await f.call('state')).json()).leads.length,0);

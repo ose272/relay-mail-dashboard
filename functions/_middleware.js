@@ -17,6 +17,7 @@ export async function onRequest({ request, env, next }) {
   const url = new URL(request.url);
   if(isLegacyAdminRequest(request))return legacyAdminRequest({request,env,next});
   if(url.pathname.startsWith('/relay-admin'))return new Response('Not found.',{status:404});
+  if(url.pathname.startsWith('/unsubscribe/'))return next();
   // The public product homepage is separate from the authenticated dashboard.
   if(url.pathname==='/')return next();
   // OAuth endpoints validate the customer session themselves. Owner cookies never authorize them.

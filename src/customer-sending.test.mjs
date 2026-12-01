@@ -1,4 +1,6 @@
 import test from 'node:test';
+import {onRequest as unsubscribe} from '../functions/unsubscribe/[[path]].js';
+import {unsubscribeUrl} from '../functions/_lib/customer-consent.js';
 import assert from 'node:assert/strict';
 import {createTestDb} from '../scripts/test-d1.mjs';
 import {encryptCredential} from '../functions/_lib/credentials.js';
@@ -12,7 +14,7 @@ async function fixture({leads=4,accounts=2,cap=40}={}){
  for(const id of ['a','b']){db.sqlite.prepare('INSERT INTO auth_users(id,email,display_name,password_hash,created_at) VALUES(?,?,?,?,?)').run(id,id+'@invalid.test',id,'unit',now);db.sqlite.prepare('INSERT INTO auth_workspaces(id,owner_user_id,name,created_at) VALUES(?,?,?,?)').run(id,id,id,now);db.sqlite.prepare('INSERT INTO auth_sessions(token_hash,user_id,created_at,expires_at) VALUES(?,?,?,?)').run(await digest(id.repeat(64)),id,now,new Date(Date.now()+3600000).toISOString());}
  for(let i=0;i<accounts;i++){const token=await encryptCredential('google-mailbox:a:sub'+i,'unit-access-'+i,key);db.sqlite.prepare('INSERT INTO customer_google_mailboxes(id,workspace_id,google_sub,email,refresh_ciphertext,access_ciphertext,access_expires_at,granted_scopes,connected_at,updated_at,cap) VALUES(?,?,?,?,?,?,?,?,?,?,?)').run('m'+i,'a','sub'+i,'sender'+i+'@invalid.test',token,token,new Date(Date.now()+3600000).toISOString(),'https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/gmail.send',now,now,cap);}
  db.sqlite.prepare('INSERT INTO customer_plans(id,workspace_id,name,subject,body,created_at) VALUES(?,?,?,?,?,?)').run('p','a','Plan','Hello {{name}}','Hi {{name}}, about {{store}}.',now);
- db.sqlite.prepare("INSERT INTO customer_lead_batches(id,workspace_id,file_name,status,created_at) VALUES('batch','a','unit.csv','complete',?)").run(now);
+ db.sqlite.prepare("INSERT INTO customer_lead_batches(id,workspace_id,file_name,status,created_at,consent_confirmed,consent_business,consent_source,consent_at) VALUES('batch','a','unit.csv','complete',?,1,'Test business','Synthetic opt-in','2026-01-01')").run(now);
  for(let i=0;i<leads;i++)db.sqlite.prepare('INSERT INTO customer_leads(id,workspace_id,batch_id,email,name,store,created_at) VALUES(?,?,?,?,?,?,?)').run('lead'+String(i).padStart(5,'0'),'a','batch','lead'+i+'@invalid.test','Person '+i,'Shop '+i,now);
  const fetcher=async(url,init={})=>{if(url==='https://oauth2.googleapis.com/revoke')return new Response(null,{status:200});assert.equal(url,'https://gmail.googleapis.com/gmail/v1/users/me/messages/send');assert.equal(init.redirect,'manual');const payload=JSON.parse(init.body),mime=Buffer.from(payload.raw,'base64url').toString();ctx.calls.push({mime,payload});if(ctx.gate)await ctx.gate;if(ctx.mode==='timeout')throw Error('No transport confirmation');if(ctx.mode==='server')return Response.json({error:{message:'unit'}},{status:503});if(ctx.mode==='throttle')return Response.json({error:{message:'unit'}},{status:429});if(ctx.mode==='reject')return Response.json({error:{message:'unit'}},{status:403});return Response.json({id:'gmail-'+ctx.calls.length,threadId:payload.threadId||'provider-thread'});};
  const start=()=>startCustomerCampaign({env,db,user});
@@ -24,6 +26,29 @@ async function fixture({leads=4,accounts=2,cap=40}={}){
  const thread=async()=>storeGmailThread(db,'a','m0',{id:'gmail-thread',messages:[{id:'inbound',internalDate:String(Date.now()),labelIds:['INBOX'],payload:{mimeType:'text/plain',headers:[{name:'From',value:'client@invalid.test'},{name:'Subject',value:'A question'},{name:'Message-ID',value:'<client-id@invalid.test>'}],body:{data:base64url(new TextEncoder().encode('Hello'))}}}]},'sender0@invalid.test');
  return {db,env,user,ctx,fetcher,start,prepare,dispatch,reply,tick,api,thread};
 }
+test('unverified imports cannot start a campaign and missing consent cancels an already prepared send',async()=>{
+ const f=await fixture({leads:1,accounts:1});try{
+  f.db.sqlite.exec('UPDATE customer_lead_batches SET consent_confirmed=0');await assert.rejects(()=>f.start(),/consent/);assert.equal(f.ctx.calls.length,0);
+  f.db.sqlite.exec('UPDATE customer_lead_batches SET consent_confirmed=1');const {campaignId}=await f.start();await f.prepare(campaignId);
+  f.db.sqlite.exec('UPDATE customer_lead_batches SET consent_confirmed=0');const job=f.db.sqlite.prepare('SELECT id FROM customer_outbox').get();assert.equal((await f.dispatch(job.id)).cancelled,true);assert.equal(f.ctx.calls.length,0);
+ }finally{f.db.sqlite.close();}
+});
+test('campaign MIME includes a signed opt-out; GET is harmless and POST blocks queued marketing without login',async()=>{
+ const f=await fixture({leads:2,accounts:1});try{
+  const {campaignId}=await f.start();await f.prepare(campaignId);const jobs=f.db.sqlite.prepare('SELECT id,recipient FROM customer_outbox ORDER BY recipient').all();
+  assert.equal((await f.dispatch(jobs[0].id)).sent,true);assert.match(f.ctx.calls[0].mime,/List-Unsubscribe: <https:\/\/sendar.com.de\/unsubscribe\//);
+  const encoded=f.ctx.calls[0].mime.split('\r\n\r\n')[1];assert.match(Buffer.from(encoded,'base64').toString(),/Unsubscribe from future marketing: https:\/\/sendar.com.de\/unsubscribe\//);
+  const url=await unsubscribeUrl(f.env,jobs[1].id);
+  assert.equal((await unsubscribe({request:new Request(url),env:f.env})).status,200);assert.equal(f.db.sqlite.prepare('SELECT COUNT(*) n FROM customer_suppressions').get().n,0);
+  assert.equal((await unsubscribe({request:new Request(url,{method:'POST'}),env:f.env})).status,200);
+  assert.equal(f.db.sqlite.prepare('SELECT status FROM customer_outbox WHERE id=?').get(jobs[1].id).status,'cancelled');
+  assert.equal((await f.dispatch(jobs[1].id)).status,'cancelled');assert.equal(f.ctx.calls.length,1);
+  assert.equal((await unsubscribe({request:new Request(url,{method:'POST'}),env:f.env})).status,200);assert.equal(f.db.sqlite.prepare('SELECT COUNT(*) n FROM customer_suppressions').get().n,1);
+  f.db.sqlite.prepare("UPDATE customer_outbox SET status='queued' WHERE id=?").run(jobs[1].id);
+  const claim=f.db.sqlite.prepare("UPDATE customer_outbox SET status='sending' WHERE id=? AND status='queued'").run(jobs[1].id);assert.equal(claim.changes,0);
+  assert.equal((await unsubscribe({request:new Request(url.slice(0,-1)+'x'),env:f.env})).status,404);
+ }finally{f.db.sqlite.close();}
+});
 test('campaign initiation/preparation is idempotent, snapshots one send per lead and fairly rotates senders',async()=>{
  const f=await fixture({leads:401,accounts:3});try{
   const [a,b]=await Promise.all([f.start(),f.start()]);assert.equal(a.campaignId,b.campaignId);assert.equal(f.ctx.calls.length,0);

@@ -31,9 +31,9 @@ export function mapSending(run:any, deliveries:any[]=[]): SendingState {
 }
 
 export interface ImportProgress { phase:string; completed:number; total:number|null; result?:{imported:number;duplicates:number;invalid:number;batchId:string};error?:string; }
-export async function importWithProgress(fileName:string,text:string,onProgress:(event:ImportProgress)=>void) {
+export async function importWithProgress(fileName:string,text:string,onProgress:(event:ImportProgress)=>void,consent?:any,purpose='marketing') {
  onProgress({phase:'uploading and validating',completed:0,total:null});
- const response=await fetch('/api/import/progress',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({fileName,text})});
+ const response=await fetch('/api/import/progress',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({fileName,text,consent,purpose})});
  if(!response.ok){const data=await response.json().catch(()=>({}));throw new ApiError(data.error || 'Import failed',response.status);}
  if(!response.body)throw new Error('Import progress is unavailable. Refresh before retrying.');
  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='',result:ImportProgress['result'];

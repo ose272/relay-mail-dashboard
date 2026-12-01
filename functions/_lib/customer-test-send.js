@@ -23,7 +23,7 @@ export async function customerTestSend({request,env,fetcher=fetch}){
  const finish=async(status,code)=>{await db.prepare('UPDATE customer_test_deliveries SET status=?,error_code=? WHERE id=? AND status=\'sending\'').bind(status,code,id).run();return json(status==='sent'?200:409,{id,status,errorCode:code});};
  try{
   const row=await db.prepare("SELECT * FROM customer_google_mailboxes WHERE id=? AND workspace_id=? AND status='connected'").bind(job.mailbox_id,job.workspace_id).first();
-  if(!row||row.paused||!row.granted_scopes.split(/\s+/).includes('https://www.googleapis.com/auth/gmail.send'))return await finish('blocked','MAILBOX_NOT_READY');
+  if(!row||row.paused||!row.granted_scopes.split(/\s+/).some(scope=>['https://www.googleapis.com/auth/gmail.send','https://www.googleapis.com/auth/gmail.modify'].includes(scope)))return await finish('blocked','MAILBOX_NOT_READY');
   if(!email.test(row.email)||!email.test(job.recipient))return await finish('blocked','INVALID_ADDRESS');
   const cutoff=new Date(Date.now()-SEND_WINDOW_MS).toISOString();
   const legacy=await db.prepare('SELECT id,cap,paused,send_retry_after FROM accounts WHERE lower(email)=?').bind(row.email.toLowerCase()).first();
