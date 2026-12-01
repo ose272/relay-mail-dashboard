@@ -1,5 +1,5 @@
 import {suppressCustomerRecipient} from './customer-consent.js';
-import {campaignList,startCustomerCampaign,prepareCustomerCampaign,controlCustomerCampaign,sendCustomerReply} from './customer-sending.js';
+import {campaignList,startCustomerCampaign,prepareCustomerCampaign,controlCustomerCampaign,sendCustomerReply,sendCustomerContactMessage} from './customer-sending.js';
 import {customerThreads,syncCustomerMailbox,updateCustomerThread,MailError} from './customer-gmail-inbox.js';
 import {customerSession,readCustomerCookie} from './customer-auth.js';
 import {deleteCustomerWorkspace} from './delete-customer-workspace.js';
@@ -64,6 +64,7 @@ export async function customerWorkspace({request,env,fetcher=fetch}){
   if(path==='sending/start'&&write)return json(200,await startCustomerCampaign({env,db,user}));
   if(path==='campaign/prepare'&&write)return json(200,await prepareCustomerCampaign(db,ws,body.campaignId));
   if(['campaign/pause','campaign/cancel','campaign/resume-pending'].includes(path)&&write)return json(200,await controlCustomerCampaign(db,ws,body,path==='campaign/pause'?'pause':path==='campaign/cancel'?'cancel':'resume'));
+  if(path==='contacts/message'&&write)return json(200,await sendCustomerContactMessage({env,db,user,body,fetcher}));
   if(path==='reply'&&write)return json(200,await sendCustomerReply({env,db,user,body,fetcher}));
   if(path==='campaign/uncertain'&&write){const run=await db.prepare('SELECT id FROM customer_campaigns WHERE id=? AND workspace_id=?').bind(body.campaignId||'',ws).first();if(!run)throw new WorkspaceError(404,'Campaign not found.');const rows=(await db.prepare("SELECT d.id,d.recipient,m.email AS sender,d.started_at,d.last_error FROM customer_outbox d JOIN customer_google_mailboxes m ON m.id=d.mailbox_id AND m.workspace_id=d.workspace_id WHERE d.workspace_id=? AND d.campaign_id=? AND d.status='uncertain' ORDER BY d.created_at LIMIT 100").bind(ws,run.id).all()).results;return json(200,{deliveries:rows});}
   if(path==='thread'&&!write){const id=required(url.searchParams.get('id')),rows=await customerThreads(db,ws,id);if(!rows.length)throw new WorkspaceError(404,'Conversation not found.');return json(200,{thread:rows[0]});}

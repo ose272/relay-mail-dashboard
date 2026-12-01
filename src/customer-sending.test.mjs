@@ -103,3 +103,24 @@ test('cancellation during an in-flight send preserves its confirmation and does 
 test('send-path lookups use indexes rather than scanning the legacy sender list',async()=>{
  const f=await fixture();try{const plan=f.db.sqlite.prepare('EXPLAIN QUERY PLAN SELECT id,cap FROM accounts WHERE lower(email)=?').all('sender0@invalid.test');assert.match(JSON.stringify(plan),/customer_legacy_sender_email/);const due=f.db.sqlite.prepare("EXPLAIN QUERY PLAN SELECT id FROM customer_outbox WHERE status='queued' AND retry_after<=? ORDER BY retry_after,created_at,id LIMIT 200").all(new Date().toISOString());assert.match(JSON.stringify(due),/customer_outbox_due/);}finally{f.db.sqlite.close();}
 });
+
+const contactBody=(overrides={})=>({contactId:'lead00000',mailboxId:'m0',subject:'A personal message',text:'Hello from your contact.',requestId:crypto.randomUUID(),...overrides});
+test('direct contact messages send from the chosen owned mailbox and repeated requests do not duplicate',async()=>{
+ const f=await fixture();try{const body=contactBody();for(let i=0;i<2;i++){const r=await f.api('contacts/message',body);assert.equal(r.status,200);assert.equal((await r.json()).sent,true);}assert.equal(f.ctx.calls.length,1);assert.match(f.ctx.calls[0].mime,/To: lead0@invalid.test/);assert.match(f.ctx.calls[0].mime,/From: sender0@invalid.test/);assert.equal(f.ctx.calls[0].payload.threadId,undefined);assert.equal(f.db.sqlite.prepare('SELECT campaign_id FROM customer_outbox').get().campaign_id,null);
+ const conflict=await f.api('contacts/message',{...body,text:'Different content'});assert.equal(conflict.status,409);assert.equal(f.ctx.calls.length,1);
+ }finally{f.db.sqlite.close();}
+});
+test('direct contact messages reject foreign IDs, unsubscribed recipients and injected headers',async()=>{
+ const f=await fixture();try{assert.equal((await f.api('contacts/message',contactBody(),'b')).status,404);assert.equal((await f.api('contacts/message',contactBody({mailboxId:'foreign'}))).status,409);assert.equal((await f.api('contacts/message',contactBody({subject:'Hi\r\nBcc: other@invalid.test'}))).status,400);
+ f.db.sqlite.prepare('INSERT INTO customer_suppressions(workspace_id,email,created_at,source) VALUES(?,?,?,?)').run('a','lead0@invalid.test',new Date().toISOString(),'unit');assert.equal((await f.api('contacts/message',contactBody())).status,409);assert.equal(f.ctx.calls.length,0);
+ }finally{f.db.sqlite.close();}
+});
+test('direct contact messages queue at sender capacity and queued opt-outs cancel without sending',async()=>{
+ const f=await fixture({accounts:1,cap:1});try{assert.equal((await (await f.api('contacts/message',contactBody())).json()).sent,true);const next=contactBody({contactId:'lead00001'}),response=await f.api('contacts/message',next);assert.equal(response.status,200);assert.equal((await response.json()).queued,true);assert.equal(f.ctx.calls.length,1);
+ f.db.sqlite.prepare('INSERT INTO customer_suppressions(workspace_id,email,created_at,source) VALUES(?,?,?,?)').run('a','lead1@invalid.test',new Date().toISOString(),'unit');f.db.sqlite.exec("UPDATE customer_outbox SET started_at='2000-01-01' WHERE status='sent';UPDATE customer_outbox SET retry_after='0000' WHERE status='queued'");const job=f.db.sqlite.prepare("SELECT id FROM customer_outbox WHERE status='queued'").get();assert.equal((await f.dispatch(job.id)).cancelled,true);assert.equal(f.ctx.calls.length,1);
+ }finally{f.db.sqlite.close();}
+});
+test('unconfirmed direct messages cannot be resent and review scope remains enforced',async()=>{
+ const f=await fixture();try{f.ctx.mode='timeout';const body=contactBody();assert.equal((await f.api('contacts/message',body)).status,409);assert.equal((await f.api('contacts/message',body)).status,409);assert.equal((await f.api('contacts/message',contactBody())).status,409);assert.equal(f.ctx.calls.length,1);f.env.GOOGLE_MODIFY_REVIEW_EMAIL='review@invalid.test';assert.equal((await f.api('contacts/message',contactBody({contactId:'lead00001'}))).status,403);assert.equal(f.ctx.calls.length,1);
+ }finally{f.db.sqlite.close();}
+});
