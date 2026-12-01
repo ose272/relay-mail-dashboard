@@ -28,13 +28,13 @@ Sendar is an email client for managing multiple user-connected Gmail inboxes in 
 
 ### Additional info (969/1000 characters)
 
-Sendar (project sendar-515813) is a unified Gmail client. Users connect each mailbox separately from signing in, choose the sender for each individual contact message, and reply from the mailbox associated with a conversation. Campaigns, bulk sending, automatic distribution, marketing imports and campaign analytics are disabled. The current homepage, privacy policy and terms at https://sendar.com.de describe the inbox-management release. Gmail tokens are encrypted before storage on Cloudflare; workspace access is authenticated and scoped to its owner. Google API data is not sold, used for advertising or AI/ML training, or transferred to third-party AI/ML services. Users can disconnect mailboxes and delete their Sendar account. Our privacy policy includes the Google API Services User Data Policy Limited Use statement. Reviewer access, the updated video and CASA assessment status must be addressed separately; we do not claim a completed security assessment.
+Sendar (project sendar-515813) is a unified Gmail client. Users connect each mailbox separately from signing in, choose the sender for each individual contact message, and reply from the mailbox associated with a conversation. Campaigns, bulk sending, automatic distribution, marketing imports and campaign analytics are disabled. The current homepage, privacy policy and terms at https://sendar.com.de describe the inbox-management release. Gmail tokens are encrypted before storage on Cloudflare; workspace access is authenticated and scoped to its owner. Google API data is not sold, used for advertising or AI/ML training, or transferred to third-party AI/ML services. Users can disconnect mailboxes and delete their Sendar account. Our privacy policy includes the Google API Services User Data Policy Limited Use statement. Demo: https://youtu.be/Et0QnWs9wZ8. Reviewer access and CASA status must be addressed separately; we do not claim a completed security assessment.
 
 This Additional info text accurately identifies unresolved review work. Once access/video/CASA arrangements are confirmed, replace its final sentence with their actual status or instructions. Never paste a Gmail password, OAuth client secret, refresh token, session cookie or downloaded credential JSON.
 
 ## Demo video field
 
-Use a new Public or Unlisted recording of the currently deployed interface. The earlier supplied URL is https://youtu.be/Lt5oMZ0Kh2w; its current contents/access were not verified in this session. Do not claim it demonstrates the new release without reviewing it. See GOOGLE_REVIEW_VIDEO_GUIDE.md for the replacement recording.
+Current owner-supplied demo: https://youtu.be/Et0QnWs9wZ8. Paste this URL into the Console demo video field, replacing the previous recording. The browser fetch could not retrieve the video, so its contents and signed-out visibility have not been verified by the agent. Confirm Public or Unlisted visibility and that the recording shows the current interface before submitting.
 
 ## Checklist against Google's supplied email
 

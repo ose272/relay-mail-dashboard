@@ -1,4 +1,4 @@
-DRAFT - NOT SENT. Update the video and reviewer-access sections before sending. This is a factual progress update, not a declaration that every checklist item is complete.
+DRAFT - NOT SENT. Confirm signed-out video access and resolve reviewer access before sending. This is a factual progress update, not a declaration that every checklist item is complete.
 
 Hello Google Third Party Data Safety Team,
 
@@ -18,7 +18,7 @@ https://sendar.com.de/delete-account
 
 The privacy policy describes Google API access/use, Google and Cloudflare processing, encrypted authorization-token storage, authenticated workspace access, retention, disconnect and account deletion. Google API data is not sold, used for advertising or AI/ML model training, or transferred to third-party AI/ML services. The Google API Services User Data Policy Limited Use statement is published.
 
-Updated demonstration video: [INSERT THE NEW PUBLIC OR UNLISTED INBOX-ONLY VIDEO LINK; DO NOT SEND THIS PLACEHOLDER.]
+Updated demonstration video: https://youtu.be/Et0QnWs9wZ8
 
 Reviewer access: [INSERT ARRANGED APP-ONLY ACCESS INSTRUCTIONS. NEVER INCLUDE A GMAIL PASSWORD, TOKEN OR CLIENT SECRET.] Gmail demo access is currently restricted to the explicitly approved identities support.sendar@gmail.com and stephenedeh22@gmail.com. This gate must be addressed with the review team so reviewers have an agreed, working way to evaluate the integration.
 

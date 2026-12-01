@@ -1,5 +1,7 @@
 # Sendar inbox-management verification video
 
+Current owner-supplied recording: https://youtu.be/Et0QnWs9wZ8. Signed-out availability and video content remain to be confirmed; the agent has not watched this recording.
+
 Updated 1 December 2026. Record the current deployed interface at https://sendar.com.de. This guide does not authorize an agent to send email, share credentials or submit a review. Only use accounts, conversations and test recipients you control.
 
 ## Prepare
