@@ -6,6 +6,8 @@
   "workers_dev": false,
   "preview_urls": false,
   "routes": [
+    { "pattern": "sendar.com.de/guides", "zone_name": "sendar.com.de" },
+    { "pattern": "sendar.com.de/guides/*", "zone_name": "sendar.com.de" },
     { "pattern": "sendar.com.de/robots.txt", "zone_name": "sendar.com.de" },
     { "pattern": "sendar.com.de/sitemap.xml", "zone_name": "sendar.com.de" }
   ]
