@@ -12,6 +12,12 @@ async function asset(request,env,path){
 }
 export async function legacyAdminRequest({request,env,next}){
  const url=new URL(request.url),path=url.pathname;
+ if(env.RELAY_MAIL_RETIRED==='1'){
+  const scheduled=['/api/internal/privacy-cleanup','/api/internal/customer-send-tick'].includes(path);
+  if(scheduled&&env.BACKGROUND_CRON_SECRET&&request.headers.get('Authorization')===`Bearer ${env.BACKGROUND_CRON_SECRET}`)return next();
+  if(path.startsWith('/api/'))return json(scheduled?401:410,scheduled?'Not authorized.':'Relay Mail has been retired.');
+  return new Response(null,{status:302,headers:{Location:'https://sendar.com.de/','Cache-Control':'no-store'}});
+ }
  if(path.startsWith('/sendar')||path.startsWith('/api/auth/')||path.startsWith('/api/oauth/')||['/signup','/signup.html','/welcome','/welcome.html'].includes(path))return json(404,'This private Relay Mail workspace does not use Sendar customer accounts.');
  if(['GET','HEAD'].includes(request.method)&&['/login','/login.html','/signin','/signin.html'].includes(path))return asset(request,env,'/relay-admin/signin/');
  if(path==='/api/login'||path==='/api/logout')return next();

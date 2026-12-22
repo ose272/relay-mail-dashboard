@@ -1,9 +1,11 @@
 import {googleReviewEmailAllowed} from './google-review-access.js';
-import {customerSession,readCustomerCookie} from './customer-auth.js';
+import {customerSession,readCustomerCookie,needsCustomerEmailVerification,customerEmailVerificationMessage} from './customer-auth.js';
 import {encryptCredential,decryptCredential} from './credentials.js';
 import {googleScopes,randomToken,digest,pkceChallenge,providerJson,verifyGoogleIdentity} from './google-identity.js';
 import {meteredD1,readUsageDay,usageBudgets} from './usage-budget.js';
+import {openCustomerDbWithBatch} from './customer-postgres.js';
 import {googleLoginCallback} from './google-login.js';
+import {googleConnectionPage} from './google-connection-page.js';
 
 const callbackPath='/api/oauth/google/callback';
 const gmailScopes=googleScopes.filter(s=>s.startsWith('https://www.googleapis.com/auth/gmail.'));
@@ -46,7 +48,7 @@ async function readBody(request){
  const text=await request.text();if(text.length>4096)throw new OAuthError(413,'TOO_LARGE','Request too large.');
  try{const body=JSON.parse(text);if(!body||typeof body!=='object'||Array.isArray(body))throw Error();return body;}catch{throw new OAuthError(400,'INVALID_JSON','Invalid request.');}
 }
-async function activeCustomer(db,request){const customer=await customerSession(db,request);if(!customer)throw new OAuthError(401,'SIGN_IN_REQUIRED','Please sign in with your Sendar account.');return customer;}
+async function activeCustomer(db,request,env){const customer=await customerSession(db,request);if(!customer)throw new OAuthError(401,'SIGN_IN_REQUIRED','Please sign in with your Sendar account.');if(needsCustomerEmailVerification(env,customer))throw new OAuthError(403,'EMAIL_VERIFICATION_REQUIRED',customerEmailVerificationMessage);return customer;}
 async function start(request,env,db,customer){
  if(!googleReviewEmailAllowed(env,customer.email))throw new OAuthError(403,'REVIEW_TEST_ONLY','Gmail connections are limited to approved demo accounts while verification is pending. Sign into Sendar with an approved review account.');
  if(!configured(env))throw new OAuthError(503,'OAUTH_NOT_CONFIGURED','Google connection is not configured yet.');
@@ -132,7 +134,7 @@ async function checkMailbox(env,db,row,fetcher){
 }
 async function disconnect(env,db,row,fetcher){
  let refresh='';try{if(row.refresh_ciphertext)refresh=await decryptCredential(tokenContext(row),row.refresh_ciphertext,env.GOOGLE_OAUTH_ENCRYPTION_KEY);}catch{}
- await db.prepare("UPDATE customer_google_mailboxes SET status='disconnected',refresh_ciphertext='',access_ciphertext='',updated_at=? WHERE id=? AND workspace_id=?").bind(new Date().toISOString(),row.id,row.workspace_id).run();
+ await db.prepare("UPDATE customer_google_mailboxes SET status='disconnected',refresh_ciphertext='',access_ciphertext='',sync_lease=NULL,sync_lease_until=NULL,updated_at=? WHERE id=? AND workspace_id=?").bind(new Date().toISOString(),row.id,row.workspace_id).run();
  let revoked=false;try{if(refresh){const response=await fetcher('https://oauth2.googleapis.com/revoke',{method:'POST',redirect:'manual',signal:AbortSignal.timeout(20000),headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({token:refresh})});revoked=response.ok;}}catch{}
  return json(200,{ok:true,revoked,message:revoked?'Disconnected from Google.':'Disconnected locally. You can also remove Sendar access in your Google account to revoke the grant.'});
 }
@@ -140,16 +142,30 @@ export async function customerGoogleOAuth({request,env,fetcher=fetch}){
  if(request.method==='GET'&&new URL(request.url).pathname==='/api/oauth/google/callback'&&new URL(request.url).searchParams.get('state')?.startsWith('login_'))return googleLoginCallback({request,env,fetcher});
  const path=new URL(request.url).pathname,action=path.slice('/api/oauth/google/'.length),isCallback=action==='callback'&&request.method==='GET';
  if(action==='config'&&request.method==='GET')return json(200,{configured:configured(env),origin:origin(env),callback:origin(env)+callbackPath});
- const methods={start:'POST',callback:'GET',mailboxes:'GET',check:'POST',disconnect:'POST'};
- if(!methods[action])return json(404,{error:'Not found.'});if(request.method!==methods[action])return json(405,{error:'Method not allowed.'});
- let meter;const day=new Date().toISOString().slice(0,10);
+ const methods={start:'POST',connect:'GET',callback:'GET',mailboxes:'GET',check:'POST',disconnect:'POST'};
+ if(!methods[action])return json(404,{error:'Not found.'});if(request.method!==methods[action]&&!(action==='connect'&&request.method==='POST'))return json(405,{error:'Method not allowed.'});
+ let meter,customerDb;const day=new Date().toISOString().slice(0,10);
  try{
-  if(!env.DB)throw new OAuthError(503,'DATABASE_UNAVAILABLE','Account service is unavailable.');
-  const body=request.method==='POST'?await readBody(request):null;
+  if(!env.DB&&!env.NEON_DB)throw new OAuthError(503,'DATABASE_UNAVAILABLE','Account service is unavailable.');
+  let body=null;
+  if(action==='connect'&&request.method==='POST'){
+   if(request.headers.get('Origin')!==new URL(request.url).origin)throw new OAuthError(403,'CROSS_ORIGIN','Cross-origin request blocked.');
+   if(!request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded'))throw new OAuthError(415,'FORM_REQUIRED','Use the mailbox connection form.');
+   if(await request.text()!=='continue=1')throw new OAuthError(400,'INVALID_FORM','Use the mailbox connection form.');
+   body={};
+  }else if(request.method==='POST')body=await readBody(request);
   if(!readCustomerCookie(request))throw new OAuthError(401,'SIGN_IN_REQUIRED','Please sign in with your Sendar account.');
   const initial=await readUsageDay(env.DB,day),base=usageBudgets(env),budgets=env.APP_USAGE_TIER==='paid'?{...base,writes:base.writes+100000}:base;
-  if(!['mailboxes','disconnect'].includes(action)&&(initial.rows_read>=budgets.reads||initial.rows_written>=budgets.writes))throw new OAuthError(503,'ACCOUNT_USAGE_BUDGET','Account service is temporarily busy. Retry later.');
-  meter=meteredD1(env.DB,initial,budgets);const db=meter.db,customer=await activeCustomer(db,request);
+  // Usage counters are diagnostic only; do not block account or mailbox auth.
+  meter=env.DB?meteredD1(env.DB,initial,budgets):null;customerDb=await openCustomerDbWithBatch(env);const db=customerDb||meter.db,customer=await activeCustomer(db,request,env);
+  if(action==='connect'){
+   if(new URL(request.url).origin!==origin(env))throw new OAuthError(400,'USE_CUSTOM_DOMAIN','Connect Google from '+origin(env)+'.');
+   if(!googleReviewEmailAllowed(env,customer.email))throw new OAuthError(403,'REVIEW_TEST_ONLY','Gmail connections are limited to approved demo accounts while verification is pending.');
+   if(!configured(env))throw new OAuthError(503,'OAUTH_NOT_CONFIGURED','Google connection is not configured yet.');
+   if(request.method==='GET')return googleConnectionPage();
+   const result=await (await start(request,env,db,customer)).json();
+   return googleConnectionPage({authorizeUrl:result.url});
+  }
   if(action==='start')return await start(request,env,db,customer);
   if(isCallback)return await callback(request,env,db,customer,fetcher);
   if(action==='mailboxes'){
@@ -167,5 +183,5 @@ export async function customerGoogleOAuth({request,env,fetcher=fetch}){
  }catch(error){
   if(isCallback)return error instanceof OAuthError&&error.status===401?new Response(null,{status:303,headers:{...noStore,Location:origin(env)+'/sendar/signin?google=signin_required'}}):destination(env,'failed');
   return error instanceof OAuthError?json(error.status,{error:error.message,code:error.code}):json(503,{error:'Google connection service is temporarily unavailable. No email was sent.',code:'OAUTH_UNAVAILABLE'});
- }finally{if(meter)await meter.flush(day).catch(()=>{});}
+ }finally{if(meter)await meter.flush(day).catch(()=>{});if(customerDb)await customerDb.close().catch(()=>{});}
 }

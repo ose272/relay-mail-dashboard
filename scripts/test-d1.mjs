@@ -1,8 +1,13 @@
 import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
-export function createTestDb(){
+export function createTestDb({repeatedCampaigns=false}={}){
  const sqlite=new DatabaseSync(':memory:');
- for(const name of readdirSync(new URL('../migrations/',import.meta.url)).filter(n=>n.endsWith('.sql')).sort())sqlite.exec(readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8'));
+ for(const name of readdirSync(new URL('../migrations/',import.meta.url)).filter(n=>n.endsWith('.sql')).sort()){
+  const sql=readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8');
+  sqlite.exec(repeatedCampaigns&&name==='0054_customer_campaign_delivery.sql'
+   ? sql.replace('UNIQUE(campaign_id,lead_id)','UNIQUE(campaign_id,mailbox_id,lead_id)')
+   : sql);
+ }
  // The local test database never inherits production credentials or messages.
  sqlite.exec('DELETE FROM templates');
  let queue=Promise.resolve();

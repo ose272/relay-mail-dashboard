@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createTestDb} from '../scripts/test-d1.mjs';
 import {googleLoginStart,googleLoginCallback} from '../functions/_lib/google-login.js';
 import {customerSession} from '../functions/_lib/customer-auth.js';
+import {customerWorkspace} from '../functions/_lib/customer-workspace.js';
 import {base64url} from '../functions/_lib/google-identity.js';
 const origin='https://sendar.invalid';
 async function fixture(){
@@ -16,18 +17,28 @@ async function fixture(){
 }
 test('Google sign-up is browser-bound, verifies the signed identity, grants no Gmail permissions, and opens an isolated dashboard',async()=>{
  const f=await fixture();try{
+  f.ctx.claims={name:'Google Profile Owner',picture:'https://lh3.googleusercontent.com/a/profile-photo=s96-c'};
   await f.start();assert.equal(f.ctx.flow.searchParams.get('scope'),'openid email profile');assert.equal(f.ctx.flow.searchParams.get('code_challenge_method'),'S256');
   assert.match((await f.finish('__Host-sendar_google_login='+'x'.repeat(43))).headers.get('Location'),/googleLogin=expired/);assert.equal(f.ctx.calls.length,0);
-  const r=await f.finish();assert.equal(r.headers.get('Location'),origin+'/sendar/');const cookies=r.headers.getSetCookie(),session=cookies.find(c=>c.startsWith('relay_customer=')).split(';')[0];assert.match(cookies.join(';'),/HttpOnly; Secure; SameSite=Lax/);
-  const user=await customerSession(f.db,new Request(origin,{headers:{Cookie:session}}));assert.equal(user.email,'owner@invalid.test');assert.ok(user.email_verified_at);
+  const r=await f.finish();assert.equal(r.headers.get('Location'),origin+'/app/overview');const cookies=r.headers.getSetCookie(),session=cookies.find(c=>c.startsWith('relay_customer=')).split(';')[0];assert.match(cookies.join(';'),/HttpOnly; Secure; SameSite=Lax/);
+  const user=await customerSession(f.db,new Request(origin,{headers:{Cookie:session}}));assert.equal(user.email,'owner@invalid.test');assert.equal(user.display_name,'Google Profile Owner');assert.equal(user.profile_photo_url,'https://lh3.googleusercontent.com/a/profile-photo=s96-c');assert.ok(user.email_verified_at);
+  const workspace=await customerWorkspace({env:f.env,request:new Request(origin+'/api/state',{headers:{Cookie:session}})});assert.equal((await workspace.json()).viewerAvatarUrl,user.profile_photo_url);
   assert.equal(f.db.sqlite.prepare('SELECT COUNT(*) AS total FROM customer_google_mailboxes').get().total,0);
   assert.equal(f.db.sqlite.prepare('SELECT password_hash FROM auth_users').get().password_hash,'!google-only');
   assert.match((await f.finish()).headers.get('Location'),/googleLogin=expired/);
   await f.start();await f.finish();assert.equal(f.db.sqlite.prepare('SELECT COUNT(*) AS total FROM auth_users').get().total,1);
  }finally{f.db.sqlite.close();}
 });
-test('Google email matches never silently take over an existing password account',async()=>{
- const f=await fixture();try{f.db.sqlite.exec("INSERT INTO auth_users(id,email,display_name,password_hash,created_at) VALUES('existing','owner@invalid.test','Existing','unit','2026-01-01')");await f.start();const r=await f.finish();assert.match(r.headers.get('Location'),/googleLogin=existing_account/);assert.equal(f.db.sqlite.prepare('SELECT COUNT(*) AS total FROM auth_google_identities').get().total,0);}finally{f.db.sqlite.close();}
+test('existing Google users refresh their safe profile image, while non-Google image hosts are ignored',async()=>{
+ const f=await fixture();try{
+  f.ctx.claims={picture:'https://images.googleusercontent.com/avatar.png'};await f.start();let r=await f.finish(),cookie=r.headers.getSetCookie().find(c=>c.startsWith('relay_customer=')).split(';')[0];
+  assert.equal(f.db.sqlite.prepare('SELECT google_photo_url FROM auth_users').get().google_photo_url,'https://images.googleusercontent.com/avatar.png');
+  f.ctx.claims={picture:'https://attacker.invalid/avatar.png'};await f.start();r=await f.finish();cookie=r.headers.getSetCookie().find(c=>c.startsWith('relay_customer=')).split(';')[0];
+  const user=await customerSession(f.db,new Request(origin,{headers:{Cookie:cookie}}));assert.equal(user.profile_photo_url,'https://images.googleusercontent.com/avatar.png');assert.equal(f.db.sqlite.prepare('SELECT COUNT(*) AS total FROM auth_users').get().total,1);
+ }finally{f.db.sqlite.close();}
+});
+test('Google email can link the exact verified existing account and preserve its workspace',async()=>{
+ const f=await fixture();try{f.db.sqlite.exec("INSERT INTO auth_users(id,email,display_name,password_hash,created_at,email_verified_at) VALUES('existing','owner@invalid.test','Existing','unit','2026-01-01','2026-01-01')");await f.start();const r=await f.finish();assert.equal(r.headers.get('Location'),origin+'/app/overview');assert.equal(f.db.sqlite.prepare('SELECT user_id FROM auth_google_identities').get().user_id,'existing');assert.ok(r.headers.getSetCookie().some(c=>c.startsWith('relay_customer=')));}finally{f.db.sqlite.close();}
 });
 test('unverified identity, expired state, closed registration and foreign origins cannot create a session',async()=>{
  const f=await fixture();try{

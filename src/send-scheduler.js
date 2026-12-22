@@ -1,6 +1,11 @@
 import { SEND_CONCURRENCY as concurrency, SENDS_PER_INVOCATION as sendsPerInvocation, MAX_SEND_ATTEMPTS as maximumAttempts } from './send-limits.mjs';
 
 export default {
+  async fetch(request) {
+    return Response.json({ ok: true, service: 'relay-mail-scheduler' }, {
+      headers: { 'Cache-Control': 'no-store' },
+    });
+  },
   async scheduled(_controller, env) {
     if (!env.DASHBOARD_API_URL || !env.BACKGROUND_CRON_SECRET) {
       console.error('Background sender is missing its dashboard URL or shared secret.');
@@ -14,14 +19,15 @@ export default {
     }
     let senderSlots=Array.from({length:concurrency},(_,slot)=>slot);
     try{
-      let customerRemaining=200;
+      let customerRemaining=256;
       for(let batch=0;batch<10&&customerRemaining>0;batch++){
-        const response=await fetch(`${baseUrl}/api/internal/customer-send-tick`,{method:'POST',headers:{Authorization:`Bearer ${env.BACKGROUND_CRON_SECRET}`,'Content-Type':'application/json'},body:JSON.stringify({limit:Math.min(20,customerRemaining)})});
+        const response=await fetch(`${baseUrl}/api/internal/customer-send-tick`,{method:'POST',headers:{Authorization:`Bearer ${env.BACKGROUND_CRON_SECRET}`,'Content-Type':'application/json'},body:JSON.stringify({limit:Math.min(256,customerRemaining)})});
         if(!response.ok){console.error('Customer send tick did not confirm; queued work remains saved.');break;}
         const result=await response.json();customerRemaining-=Number(result.attempted||0);
-        if(!result.hasMore||!result.attempted)break;
+        if(!result.preparing&&(!result.hasMore||!result.attempted))break;
       }
     }catch{console.error('Customer send tick response was not confirmed; no delivery is force-retried.');}
+    if(env.RELAY_MAIL_RETIRED==='1')return;
     try{
       const response=await fetch(`${baseUrl}/api/internal/prepare-tick`,{method:'POST',headers:{Authorization:`Bearer ${env.BACKGROUND_CRON_SECRET}`,Origin:baseUrl,'Content-Type':'application/json'},body:'{}'});
       const progress=await response.json();

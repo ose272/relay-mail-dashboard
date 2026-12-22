@@ -1,5 +1,9 @@
 import {recoverWaitingCapacity} from './waiting-capacity.mjs';
 import {SEND_CONCURRENCY} from './send-limits.mjs';
+// Larger chunks reduce database round trips while keeping each batch small
+// enough for D1/Neon transaction limits.
+// Keep each preparation transaction bounded so leases, rollback, and progress
+// recovery remain predictable under D1 limits.
 export const PREPARATION_CHUNK_SIZE=250;
 const senderChunkSize=25,leaseMs=60000;
 export class PreparationError extends Error{constructor(message,code='PREPARATION_FAILED'){super(message);this.code=code;}}
@@ -34,7 +38,7 @@ function queueChunkStatements(db,id,token,payload){
  db.prepare(`UPDATE sender_ready SET(enabled,ready_at)=(SELECT enabled,ready_at FROM sender_readiness v WHERE v.campaign_id=sender_ready.campaign_id AND v.account_id=sender_ready.account_id) WHERE campaign_id=? AND ${accountFilter} AND ${owned}`).bind(id,payload,id,token)
  ];
 }
-export async function continuePreparation(db,id,{maxChunks=2,now=new Date()}={}){
+export async function continuePreparation(db,id,{maxChunks=64,now=new Date()}={}){
  const token=crypto.randomUUID(),nowIso=now.toISOString();
  const acquired=await db.prepare(`UPDATE campaign_preparations SET lease_token=?,lease_until=?,heartbeat_at=? WHERE campaign_id=? AND phase NOT IN ('complete','cancelled') AND (lease_until IS NULL OR lease_until<=?) AND EXISTS(SELECT 1 FROM campaigns WHERE id=? AND status='Preparing')`).bind(token,new Date(now.getTime()+leaseMs).toISOString(),nowIso,id,nowIso,id).run();
  if(!acquired.meta?.changes){const progress=await preparationProgress(db,id);if(progress?.phase==='legacy')throw new PreparationError('This earlier campaign has no resumable preparation snapshot. Review or cancel it before starting a replacement. Its history has been preserved.','LEGACY_PREPARATION_REVIEW');return {...progress,busy:progress?.status==='Preparing'};}

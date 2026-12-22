@@ -1,15 +1,13 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "relay-mail-sender-scheduler",
+  "name": "relay-mail-scheduler",
   "main": "src/send-scheduler.js",
   "compatibility_date": "2026-11-16",
-  "triggers": {
-    "crons": [
-      "* * * * *",
-      "0 * * * *"
-    ]
-  },
+  "compatibility_flags": ["nodejs_compat"],
   "vars": {
-    "DASHBOARD_API_URL": "https://REPLACE-WITH-YOUR-PAGES-URL.pages.dev"
+    "DASHBOARD_API_URL": "https://sendar.com.de"
+  },
+  "triggers": {
+    "crons": ["*/1 * * * *", "0 * * * *"]
   }
 }

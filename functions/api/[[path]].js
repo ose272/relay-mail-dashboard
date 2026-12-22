@@ -211,9 +211,7 @@ async function sendHealthNotification(db, env, eventId, retry = false) {
 }
 
 const leadPageSize = 100;
-const inboxSummaryLimit = 250;
-
-function replyWindowStartIso(now = new Date()) { return new Date(now.getTime()-86400000).toISOString(); }
+const inboxSummaryLimit = 1000;
 
 function decodeLeadCursor(value) {
   try {
@@ -244,7 +242,6 @@ async function loadThread(db, id) {
 }
 
 async function loadState(db, options = {}) {
-  const todayStart = replyWindowStartIso();
   const leadScope = options.leadScope === 'archived' ? 'archived' : 'active';
   const cursor = decodeLeadCursor(options.leadCursor);
   const leadStatus = leadScope === 'archived' ? 'Archived' : 'Ready';
@@ -269,11 +266,14 @@ async function loadState(db, options = {}) {
     db.prepare("SELECT COALESCE((SELECT total FROM lead_status_counts WHERE status='Ready'),0) AS active_count,COALESCE((SELECT total FROM lead_status_counts WHERE status='Archived'),0) AS archived_count").first(),
     db.prepare('SELECT id, name, subject, body, description, archived_at FROM templates ORDER BY created_at, id').all(),
     db.prepare(`SELECT id, name, template_id, status, created_at, remaining, days, allocation_json,
-      planned_sends, sent_count, pending_count, uncertain_count, failed_count, failure_codes,cancelled_count,in_flight_count,next_send_at,wait_reason,capacity_next_check_at
+      planned_sends, sent_count, pending_count, uncertain_count, failed_count, failure_codes,cancelled_count,in_flight_count,next_send_at,wait_reason,capacity_next_check_at,
+      COALESCE((SELECT COUNT(*) FROM campaign_reply_evidence e JOIN campaign_deliveries d ON d.id=e.delivery_id WHERE d.campaign_id=campaigns.id),0) AS reply_count,
+      COALESCE((SELECT COUNT(DISTINCT o.delivery_id) FROM delivery_open_tracking o JOIN campaign_deliveries d ON d.id=o.delivery_id WHERE d.campaign_id=campaigns.id AND o.first_open_at IS NOT NULL),0) AS open_count,
+      COALESCE((SELECT COUNT(DISTINCT l.delivery_id) FROM delivery_click_links l JOIN campaign_deliveries d ON d.id=l.delivery_id WHERE d.campaign_id=campaigns.id),0) AS click_count
       FROM campaigns ORDER BY created_at DESC`).all(),
     db.prepare(`SELECT thread_id, direction, body, time, send_state FROM messages
-      WHERE direction = 'in' AND time >= ?
-      ORDER BY time DESC, id DESC LIMIT ?`).bind(todayStart, inboxSummaryLimit).all(),
+      WHERE direction = 'in'
+      ORDER BY time DESC, id DESC LIMIT ?`).bind(inboxSummaryLimit).all(),
     db.prepare(`
       SELECT e.id, e.account_id, a.email AS account_email, e.status, e.code, e.message,
         e.created_at, e.resolved_at, e.read_at,e.deleted_at, e.email_status, e.email_sent_at,
@@ -293,8 +293,8 @@ async function loadState(db, options = {}) {
   const leads = leadRows.slice(0, leadPageSize);
   const recentMessages = resultRows(recentMessagesResult);
   const threadIds = [...new Set(recentMessages.map(message => message.thread_id))];
-  // D1 accepts no more than 100 bound parameters per query. Batch lookups so
-  // every reply from the last 24 hours is visible without risking a state-endpoint failure.
+  // D1 accepts no more than 100 bound parameters per query. Keep older replies
+  // available too; the inbox summary is capped for response size, not by age.
   const threadGroups = await Promise.all(Array.from({ length: Math.ceil(threadIds.length / 100) }, (_, index) => {
     const ids = threadIds.slice(index * 100, (index + 1) * 100);
     return db.prepare(`SELECT id, name, store, email, subject, account_id, unread, status, starred, archived, tag FROM threads WHERE id IN (${ids.map(() => '?').join(', ')})`).bind(...ids).all();
@@ -388,6 +388,9 @@ async function loadState(db, options = {}) {
         pending: Number(campaign.pending_count || 0),
         uncertain: Number(campaign.uncertain_count || 0),
         failed: Number(campaign.failed_count || 0),
+        replies: Number(campaign.reply_count || 0),
+        opens: Number(campaign.open_count || 0),
+        clicks: Number(campaign.click_count || 0),
         cancelled:Number(campaign.cancelled_count || 0),
         inFlight:Number(campaign.in_flight_count || 0),nextSendAt:campaign.next_send_at,waitReason:campaign.wait_reason,capacityNextCheckAt:campaign.capacity_next_check_at,
         failureCodes: String(campaign.failure_codes || '').split(',').filter(Boolean)
@@ -837,6 +840,10 @@ async function handlePost(request, env, path) {
     });
   }
 
+  if(request.method==='GET'&&path==='/api/accounts'){
+    const rows=(await db.prepare('SELECT id,email,connection,paused,credential_ciphertext,smtp_verified_at FROM accounts ORDER BY email').all()).results||[];
+    return jsonResponse(200,{accounts:rows.map(row=>({id:row.id,email:row.email,connection:row.connection,paused:Boolean(row.paused),hasCredentials:Boolean(row.credential_ciphertext&&row.smtp_verified_at)}))});
+  }
   if(path==='/api/account/disconnect'){
     const id=typeof body.id==='string'?body.id:'';
     const result=await db.prepare("UPDATE accounts SET paused=1,credential_ciphertext=NULL,connection='Not connected',imap_verified_at=NULL,smtp_verified_at=NULL WHERE id=?").bind(id).run();
@@ -851,7 +858,7 @@ async function handlePost(request, env, path) {
 
   if (path === '/api/account/cap') {
     const cap = Number(body.cap);
-    if (!Number.isInteger(cap) || cap < 1 || cap > 40) throw new HttpError(400, 'Enter a cap from 1 to 40.');
+    if (!Number.isInteger(cap) || cap < 1 || cap > 10000) throw new HttpError(400, 'Enter a cap from 1 to 10,000.');
     const result = await db.prepare('UPDATE accounts SET cap = ? WHERE id = ?').bind(cap, body.id).run();
     if (!result.meta?.changes) throw new HttpError(404, 'Account not found.');
     return jsonResponse(200, { ok: true });
@@ -962,7 +969,7 @@ async function handlePost(request, env, path) {
     const cap = Number(body.cap);
     const healthEmail = typeof body.healthNotificationEmail === 'string' ? body.healthNotificationEmail.trim().toLowerCase() : undefined;
     if (healthEmail && !emailPattern.test(healthEmail)) throw new HttpError(400, 'Enter a valid health-alert email address.');
-    if (!Number.isInteger(cap) || cap < 1 || cap > 40) throw new HttpError(400, 'Enter a cap from 1 to 40.');
+    if (!Number.isInteger(cap) || cap < 1 || cap > 10000) throw new HttpError(400, 'Enter a cap from 1 to 10,000.');
     await db.batch([
       ...(healthEmail !== undefined ? [db.prepare("INSERT INTO app_settings (key, value) VALUES ('healthNotificationEmail', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(healthEmail)] : []),
       ...(typeof body.workspaceName === 'string' ? [db.prepare("INSERT INTO app_settings (key, value) VALUES ('workspaceName', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(body.workspaceName.trim().slice(0, 100) || 'Relay Mail')] : []),
@@ -978,6 +985,7 @@ async function handlePost(request, env, path) {
   }
 
   if (path === '/api/sending/start') {
+    if (body.kind === 'follow-up') throw new HttpError(400, 'Open a Sendar workspace to prepare a threaded follow-up.');
     const activeDirectSend = await db.prepare(`
       SELECT c.id, c.status, c.created_at, c.planned_sends AS planned,
         c.sent_count AS sent, c.pending_count AS pending
@@ -1922,14 +1930,8 @@ export async function onRequest(context) {
    catch{return jsonResponse(503,{error:'Database usage could not be checked. Retry shortly; sending remains safely held.',code:'APP_USAGE_UNAVAILABLE'});}
  }
  const usageSnapshot={day,resetAt,tier:env.APP_USAGE_TIER==='paid'?'paid':'free',reads:Number(initial.rows_read||0),writes:Number(initial.rows_written||0),readLimit:budgets.reads,writeLimit:budgets.writes,rolling31DayWrites:rollingWrites,rolling31DayWriteLimit:env.APP_USAGE_TIER==='paid'?PAID_ROLLING_WRITE_BUDGET:null,sendingHeld:initial.rows_read>=budgets.reads||initial.rows_written>=budgets.writes};
- if((initial.rows_read>=budgets.reads || initial.rows_written>=budgets.writes) && !allowBudgetRead(env,request.method,url.pathname)){
-   if(url.pathname==='/api/internal/send-tick'){
-     await env.DB.prepare(`UPDATE campaigns SET status='Scheduled',next_send_at=?,wait_reason='application_budget' WHERE name='Direct send'
-       AND status IN ('Sending','Scheduled','Paused') AND (next_send_at IS NULL OR next_send_at<?)`)
-       .bind(resetAt,resetAt).run().catch(()=>{});
-   }
-   return jsonResponse(503,{error:'The application usage safety budget is reached. Sending is held until daily or rolling usage capacity is available.',code:'APP_USAGE_BUDGET',resetAt});
- }
+ // Usage counters are diagnostic only. Never block customer access or writes
+ // based on an application-defined budget; Cloudflare enforces platform limits.
  const meter=meteredD1(env.DB,initial,budgets);
  // Send headers immediately so the scheduler's 50 logical requests are not
  // serialized by the runtime's six waiting-for-headers connection slots.

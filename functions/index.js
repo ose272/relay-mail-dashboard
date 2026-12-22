@@ -1,2 +1,4 @@
-import {onRequest as sendarPage} from './sendar/[[path]].js';
-export const onRequest=context=>sendarPage({...context,request:new Request(new URL('/sendar/about',context.request.url),{method:context.request.method})});
+export async function onRequest({request,env}){
+ if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed.',{status:405,headers:{Allow:'GET, HEAD','Cache-Control':'no-store'}});
+ return env.ASSETS.fetch(new Request(new URL('/index.html',request.url),{method:request.method}));
+}

@@ -41,7 +41,7 @@ test('plans 12000 leads over verified accounts and respects per-day caps',()=>{
 test('repeats a 2000-lead list across each 50-account batch at a hard cap of 40',()=>{
  const leads=Array.from({length:2000},(_,id)=>({id}));
  const accounts=Array.from({length:100},(_,id)=>({id,cap:500,connection:'Connected'}));
- const result=allocateRepeatedCampaign(leads,accounts,500);
+ const result=allocateRepeatedCampaign(leads,accounts,40);
  assert.equal(result.sends,4000);
  assert.equal(result.days,1);
  assert.equal(result.batches,2);
@@ -163,7 +163,7 @@ test('body-only campaign messages omit the subject header',()=>{
  assert.equal(Object.hasOwn(bodyOnly,'subject'),false);
  assert.equal(createCampaignMessageOptions({...common,subject:'A quick note'}).subject,'A quick note');
 });
-test('scheduled sender processes at most 2250 messages with 200 concurrent requests per tick',async()=>{
+test('scheduled sender processes at most 2250 messages with 256 concurrent requests per tick',async()=>{
  const originalFetch=globalThis.fetch;
  let calls=0,active=0,maximumActive=0;
  globalThis.fetch=async(url)=>{if(String(url).endsWith('/customer-send-tick'))return Response.json({ok:true,sent:0});if(String(url).endsWith('/prepare-tick'))return new Response(JSON.stringify({ok:true,preparing:false,dispatchReady:true}));
@@ -178,7 +178,7 @@ test('scheduled sender processes at most 2250 messages with 200 concurrent reque
    BACKGROUND_CRON_SECRET:'test-only-secret'
   });
   assert.equal(calls,2250);
-  assert.equal(maximumActive,200);
+  assert.equal(maximumActive,256);
  }finally{
   globalThis.fetch=originalFetch;
  }
@@ -320,7 +320,7 @@ test('scheduler bounds contention retries and never retries an unconfirmed reque
  try{
  globalThis.fetch=async(url)=>{if(String(url).endsWith('/customer-send-tick'))return Response.json({ok:true,sent:0});if(String(url).endsWith('/prepare-tick'))return new Response(JSON.stringify({ok:true,preparing:false,dispatchReady:true}));calls++;return new Response(JSON.stringify({busy:true}),{headers:{'Content-Type':'application/json'}});};
  await scheduledSender.scheduled({},{DASHBOARD_API_URL:'https://dashboard.example',BACKGROUND_CRON_SECRET:'local-only'});assert.equal(calls,4500);
- calls=0;globalThis.fetch=async(url)=>{if(String(url).endsWith('/customer-send-tick'))return Response.json({ok:true,sent:0});if(String(url).endsWith('/prepare-tick'))return new Response(JSON.stringify({ok:true,preparing:false,dispatchReady:true}));calls++;throw new Error('No confirmation');};await scheduledSender.scheduled({},{DASHBOARD_API_URL:'https://dashboard.example',BACKGROUND_CRON_SECRET:'local-only'});assert.ok(calls<=200);
+ calls=0;globalThis.fetch=async(url)=>{if(String(url).endsWith('/customer-send-tick'))return Response.json({ok:true,sent:0});if(String(url).endsWith('/prepare-tick'))return new Response(JSON.stringify({ok:true,preparing:false,dispatchReady:true}));calls++;throw new Error('No confirmation');};await scheduledSender.scheduled({},{DASHBOARD_API_URL:'https://dashboard.example',BACKGROUND_CRON_SECRET:'local-only'});assert.ok(calls<=256);
  }finally{globalThis.fetch=originalFetch;}
 });
 
@@ -328,6 +328,6 @@ test('scheduler bounds contention retries and never retries an unconfirmed reque
 test('scheduler continues definite deferrals but stops on an embedded streamed error',async()=>{
  const originalFetch=globalThis.fetch;let calls=0;
  try{globalThis.fetch=async(url)=>{if(String(url).endsWith('/customer-send-tick'))return Response.json({ok:true,sent:0});if(String(url).endsWith('/prepare-tick'))return new Response(JSON.stringify({ok:true,preparing:false,dispatchReady:true}));calls++;return new Response(JSON.stringify({deferred:true,httpStatus:200}));};await scheduledSender.scheduled({},{DASHBOARD_API_URL:'https://dashboard.example',BACKGROUND_CRON_SECRET:'local-only'});assert.equal(calls,2250);
- calls=0;globalThis.fetch=async(url)=>{if(String(url).endsWith('/customer-send-tick'))return Response.json({ok:true,sent:0});if(String(url).endsWith('/prepare-tick'))return new Response(JSON.stringify({ok:true,preparing:false,dispatchReady:true}));calls++;return new Response(JSON.stringify({error:'Held',httpStatus:503}));};await scheduledSender.scheduled({},{DASHBOARD_API_URL:'https://dashboard.example',BACKGROUND_CRON_SECRET:'local-only'});assert.ok(calls<=200);
+ calls=0;globalThis.fetch=async(url)=>{if(String(url).endsWith('/customer-send-tick'))return Response.json({ok:true,sent:0});if(String(url).endsWith('/prepare-tick'))return new Response(JSON.stringify({ok:true,preparing:false,dispatchReady:true}));calls++;return new Response(JSON.stringify({error:'Held',httpStatus:503}));};await scheduledSender.scheduled({},{DASHBOARD_API_URL:'https://dashboard.example',BACKGROUND_CRON_SECRET:'local-only'});assert.ok(calls<=256);
  }finally{globalThis.fetch=originalFetch;}
 });

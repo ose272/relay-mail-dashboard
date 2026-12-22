@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, MailOpen, Search, Star, Send, ArrowLeft } from 'lucide-react';
 import { InboxThread, ThreadTag } from '../types/maildash';
 import { InboxIcon } from '../components/ui/BrandIcons';
+import { api } from '../lib/api';
 import {
   Avatar,
   MetricCard,
@@ -55,6 +56,9 @@ export const InboxPage: React.FC<InboxPageProps> = ({
   useEffect(()=>{if(isMobile && mobileThreadOpen)requestAnimationFrame(()=>{readerRef.current?.scrollIntoView({block:'start',behavior:'instant'});readerRef.current?.focus({preventScroll:true});});},[isMobile,mobileThreadOpen]);
   const [searchQuery, setSearchQuery] = useState('');
   const [replyText, setReplyText] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const replyDrafts=useRef<Record<string,string>>({});
   const [sending,setSending]=useState(false), [syncing,setSyncing]=useState(false);
 
@@ -82,6 +86,25 @@ export const InboxPage: React.FC<InboxPageProps> = ({
       return true;
     });
   }, [threads, filter, searchQuery]);
+  const allVisibleSelected = filteredThreads.length > 0 && filteredThreads.every(thread => selectedIds.includes(thread.id));
+  const toggleSelected = (id:string) => setSelectedIds(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id]);
+  const deleteSelected = async () => {
+    if (!selectedIds.length || deleting) return;
+    if (!window.confirm(`Move ${selectedIds.length} conversation${selectedIds.length === 1 ? '' : 's'} to Gmail Trash?`)) return;
+    setDeleting(true);
+    setDeleteError('');
+    try {
+      const result = await api('threads/trash', { ids: selectedIds, confirmation: 'TRASH' });
+      const failed = (result.results || []).filter((item:any) => !item.ok);
+      const failedIds = failed.map((item:any) => item.id);
+      setSelectedIds(failedIds);
+      if (selectedThreadId && selectedIds.includes(selectedThreadId) && !failedIds.includes(selectedThreadId)) onSelectThread('');
+      await onSync(includeSent);
+      if (failed.length) setDeleteError(`${failed.length} conversation${failed.length === 1 ? '' : 's'} still need review. ${failed[0].error || 'Gmail did not confirm the move.'}`);
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : 'Gmail did not confirm the Trash action.');
+    } finally { setDeleting(false); }
+  };
 
   const activeThread =
     filteredThreads.find((t) => t.id === (isMobile && mobileThreadOpen && routeId()?routeId():selectedThreadId)) ??
@@ -133,7 +156,7 @@ export const InboxPage: React.FC<InboxPageProps> = ({
           variant="secondary"
           size="md"
           disabled={syncing}
-          onClick={async()=>{setSyncing(true);try{await onSync(includeSent);}finally{setSyncing(false);}}}
+          onClick={async()=>{setSyncing(true);setDeleteError('');try{await onSync(includeSent);}catch(error){setDeleteError(error instanceof Error?error.message:'Inbox sync failed. Retry the sync.');}finally{setSyncing(false);}}}
         >
           {syncing ? 'Syncing…' : 'Sync connected inboxes'}
         </PortfolioPillButton>
@@ -178,6 +201,7 @@ export const InboxPage: React.FC<InboxPageProps> = ({
       </div>
       {/* Main Split Inbox Panel */}
       <SurfacePanel className="overflow-hidden">
+        {deleteError && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 border-b border-red-200 bg-red-50 px-6 py-4 text-sm text-red-800"><span>{deleteError}</span><div className="flex gap-3"><button type="button" className="underline" onClick={()=>{if(selectedIds.length)void deleteSelected();else void onSync(includeSent).catch(error=>setDeleteError(error instanceof Error?error.message:'Inbox sync failed.'));}}>{selectedIds.length?'Retry selected moves':'Retry inbox sync'}</button><button type="button" className="underline" onClick={()=>setDeleteError('')}>Dismiss</button></div></div>}
         {/* Filter & Search Toolbar */}
         <div className={`${mobileThreadOpen?'hidden lg:flex':'flex'} px-6 py-4 border-b border-[var(--color-border)] flex-col md:flex-row md:items-center md:justify-between gap-3`}>
           <div className="flex items-center gap-1 p-1 rounded-[10px] bg-[var(--color-subtle)] overflow-x-auto">
@@ -212,6 +236,15 @@ export const InboxPage: React.FC<InboxPageProps> = ({
               className="w-full h-[38px] pl-9 pr-3.5 rounded-[10px] border border-[var(--color-border)] bg-[var(--color-canvas)] text-[12px] text-[var(--color-text)] placeholder:text-[var(--color-muted)] focus:outline-none focus:border-[var(--color-brand)]"
             />
           </div>
+          <div className="flex items-center gap-3 text-[12px]">
+            <label className="inline-flex items-center gap-2 whitespace-nowrap">
+              <input type="checkbox" checked={allVisibleSelected} onChange={e=>setSelectedIds(e.target.checked?filteredThreads.map(thread=>thread.id):[])} />
+              Select all visible
+            </label>
+            <button type="button" className="text-red-700 disabled:opacity-40" disabled={!selectedIds.length||deleting} onClick={()=>void deleteSelected()}>
+              {deleting?'Moving…':`Move to Trash${selectedIds.length?` (${selectedIds.length})`:''}`}
+            </button>
+          </div>
         </div>
 
         {/* 2-Pane Reader */}
@@ -242,6 +275,7 @@ export const InboxPage: React.FC<InboxPageProps> = ({
                         : 'hover:bg-[var(--color-subtle)]/60'
                     }`}
                   >
+                    <input type="checkbox" aria-label={`Select ${thr.contactName}`} checked={selectedIds.includes(thr.id)} onClick={e=>e.stopPropagation()} onChange={()=>toggleSelected(thr.id)} className="mt-1 h-4 w-4 shrink-0" />
                     {selected && (
                       <span
                         className="absolute left-0 top-3 bottom-3 w-[3px] rounded-r-full bg-[var(--color-brand)]"

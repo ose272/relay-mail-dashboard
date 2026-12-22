@@ -38,7 +38,7 @@ async function fixture(){
  const call=(path,{body,cookie=a,headers={},method=body===undefined?'GET':'POST',urlOrigin=origin}={})=>customerGoogleOAuth({env,fetcher,request:new Request(urlOrigin+'/api/oauth/google/'+path,{method,headers:{...(cookie?{Cookie:'relay_customer='+cookie}:{}),...(body===undefined?{}:{Origin:urlOrigin,'Content-Type':'application/json'}),...headers},...(body===undefined?{}:{body:JSON.stringify(body)})})});
  const start=async(cookie=a)=>{const r=await call('start',{body:{},cookie});assert.equal(r.status,200);ctx.flow=new URL((await r.json()).url);return ctx.flow;};
  const finish=(cookie=a,extra='')=>call('callback?state='+ctx.flow.searchParams.get('state')+'&code=unit-authorization-code'+extra,{cookie});
- return {db,env,ctx,call,start,finish,a,b,close:()=>db.sqlite.close()};
+ return {db,env,ctx,call,start,finish,fetcher,a,b,close:()=>db.sqlite.close()};
 }
 
 test('OAuth start is customer-only, same-origin, session-bound and uses PKCE and a fixed callback',async()=>{
@@ -144,4 +144,35 @@ test('configured demo allowlist admits the additional owner and their authorized
  const f=await fixture();try{f.env.GOOGLE_MODIFY_REVIEW_EMAIL='original@invalid.test';f.env.GOOGLE_MODIFY_REVIEW_EMAILS='original@invalid.test, A@INVALID.TEST, connected@invalid.test';assert.equal((await f.call('start',{body:{},cookie:f.b})).status,403);const flow=await f.start();assert.ok(flow.searchParams.get('scope').includes('gmail.modify'));assert.equal(flow.searchParams.get('scope').includes('gmail.send'),false);const result=await f.finish();assert.match(result.headers.get('Location'),/google=connected/);assert.equal(f.db.sqlite.prepare('SELECT COUNT(*) n FROM customer_google_mailboxes').get().n,1);const config=JSON.stringify(await (await f.call('config')).json());assert.doesNotMatch(config,/original@|connected@|REVIEW_EMAILS/);
  }finally{f.close();}
  const g=await fixture();try{g.env.GOOGLE_MODIFY_REVIEW_EMAILS='a@invalid.test';await g.start();const result=await g.finish();assert.match(result.headers.get('Location'),/google=connected/);assert.equal(g.db.sqlite.prepare('SELECT COUNT(*) n FROM customer_google_mailboxes').get().n,1);}finally{g.close();}
+});
+
+test('direct Google connection page is authenticated and prepares the existing OAuth flow only after same-origin POST',async()=>{
+ const f=await fixture();try{
+  assert.equal((await f.call('connect',{cookie:''})).status,401);
+  const page=await f.call('connect');assert.equal(page.status,200);
+  assert.match(page.headers.get('Content-Type'),/text\/html/);
+  assert.equal(page.headers.get('Cache-Control'),'no-store');
+  assert.equal(f.db.sqlite.prepare('SELECT COUNT(*) AS n FROM customer_google_oauth_states').get().n,0);
+  const html=await page.text();assert.match(html,/method="post"/);assert.doesNotMatch(html,/<script|<img|<iframe/);
+  const form=async({cookie=f.a,from=origin,body='continue=1',contentType='application/x-www-form-urlencoded'}={})=>customerGoogleOAuth({env:f.env,fetcher:f.fetcher,request:new Request(origin+'/api/oauth/google/connect',{method:'POST',headers:{Origin:from,'Content-Type':contentType,...(cookie?{Cookie:'relay_customer='+cookie}:{})},body})});
+  assert.equal((await form({cookie:''})).status,401);
+  assert.equal((await form({from:'https://attacker.invalid'})).status,403);
+  assert.equal((await form({contentType:'application/json'})).status,415);
+  assert.equal((await form({body:'continue=1&redirect=https://attacker.invalid'})).status,400);
+  const prepared=await form();assert.equal(prepared.status,200);
+  const text=await prepared.text();assert.match(text,/href="https:\/\/accounts.google.com\/o\/oauth2\/v2\/auth\?/);
+  assert.match(text,/Continue to Google/);assert.doesNotMatch(text,/<script|unit-only-client-secret|access_token|refresh_token/);
+  assert.equal(f.db.sqlite.prepare('SELECT COUNT(*) AS n FROM customer_google_oauth_states').get().n,1);
+  assert.equal(f.ctx.calls.length,0);
+ }finally{f.close();}
+});
+
+test('the direct connection entry retains review restrictions and never changes the site CSP',async()=>{
+ const f=await fixture();try{
+  f.env.GOOGLE_MODIFY_REVIEW_EMAILS='b@invalid.test';assert.equal((await f.call('connect')).status,403);
+  f.env.GOOGLE_MODIFY_REVIEW_EMAILS='a@invalid.test';
+  const page=await f.call('connect');assert.equal(page.status,200);
+  assert.equal(page.headers.has('Content-Security-Policy'),false);
+  delete f.env.GOOGLE_CLIENT_SECRET;assert.equal((await f.call('connect')).status,503);
+ }finally{f.close();}
 });

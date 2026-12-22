@@ -30,7 +30,7 @@ export function allocateAcrossDays(leads, accounts, cap = 40) {
   return { assignments, remaining: leads.length - assignments.length, days: daily.length, daily };
 }
 export function allocateRepeatedCampaign(leads, accounts, cap = 40, batchSize = 50) {
-  const eligible = accounts.filter(a => !a.paused && (a.connection === undefined || a.connection === 'Verified via IMAP' || a.connection === 'Connected') && Math.min(40, cap, a.cap ?? cap) > 0);
+  const eligible = accounts.filter(a => !a.paused && (a.connection === undefined || a.connection === 'Verified via IMAP' || a.connection === 'Connected') && Math.min(cap, a.cap ?? cap) > 0);
   const groups = [];
   for (let start = 0; start < eligible.length; start += batchSize) {
     groups.push(eligible.slice(start, start + batchSize));
@@ -42,7 +42,7 @@ export function allocateRepeatedCampaign(leads, accounts, cap = 40, batchSize = 
   while (uniqueOffset < leads.length) {
     const capacity = new Map(eligible.map(account => [
       account.id,
-      Math.max(0, Math.min(40, cap, account.cap ?? cap) - (day === 1 ? account.used ?? 0 : 0))
+      Math.max(0, Math.min(cap, account.cap ?? cap) - (day === 1 ? account.used ?? 0 : 0))
     ]));
     const dayStart = uniqueOffset;
     const addAssignment = (batch, account, lead) => {
@@ -98,7 +98,7 @@ export function allocateRepeatedCampaign(leads, accounts, cap = 40, batchSize = 
 
     if (uniqueOffset > dayStart) totalDays = day;
     if (uniqueOffset === dayStart) {
-      if (day === 1 && eligible.some(account => Math.min(40, cap, account.cap ?? cap) > 0)) {
+      if (day === 1 && eligible.some(account => Math.min(cap, account.cap ?? cap) > 0)) {
         day++;
         continue;
       }

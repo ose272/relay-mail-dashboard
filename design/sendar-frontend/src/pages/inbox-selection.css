@@ -1,0 +1,5 @@
+.inbox-tools{align-items:center;flex-wrap:wrap}
+.inbox-select-all{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:10px;white-space:nowrap}
+.inbox-select-all input,.inbox-row-checkbox{width:15px;height:15px;accent-color:var(--primary);cursor:pointer}
+.inbox-row-checkbox{margin-top:10px;flex:none}
+.message-row>a{display:flex;gap:10px;align-items:flex-start;min-width:0;flex:1;color:inherit}

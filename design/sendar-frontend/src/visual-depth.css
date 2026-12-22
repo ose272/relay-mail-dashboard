@@ -1,0 +1,10 @@
+:root {
+  --bg: #eaf0fb;
+  --shadow: 0 4px 14px rgba(23, 35, 61, .06);
+  background-color: #eaf0fb;
+}
+
+.auth-page,
+.marketing-cta {
+  background: #eaf0fb;
+}

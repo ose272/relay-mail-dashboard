@@ -1,11 +1,11 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {fetchAccountMail,fetchGmailConversation} from '../functions/_lib/gmail.js';
+import {fetchAccountMail,fetchCustomerMailbox,fetchGmailConversation,moveCustomerMailboxThreadToTrash} from '../functions/_lib/gmail.js';
 import {runSyncPool} from '../design/mail-dash-builder/src/lib/sync-pool.ts';
 import {mergeConversation} from './conversations.mjs';
 import {createTestDb} from '../scripts/test-d1.mjs';
 import {onRequest} from '../functions/api/[[path]].js';
-function mail(uid,from='lead@invalid.test',body='Reply',threadId='555'){return {uid,threadId,flags:new Set(),source:Buffer.from(`From: ${from}\r\nTo: sender@invalid.test\r\nDate: Thu, 19 Nov 2026 12:00:00 +0000\r\nSubject: Client discussion\r\nMessage-ID: <m${uid}@invalid.test>\r\n\r\n${body}`)};}
-function fakeClient(boxes){const calls={connect:0,logout:0,fetch:0,search:[],folders:[]};let path='INBOX';return {calls,mailbox:null,async connect(){calls.connect++;},async logout(){calls.logout++;},async list(){return[{path:'Sent',specialUse:'\\Sent'},{path:'All',specialUse:'\\All'}];},async getMailboxLock(p){path=p;calls.folders.push(p);const items=boxes[p]||[];this.mailbox={exists:items.length,uidValidity:1n,uidNext:(items.at(-1)?.uid || 0)+1};return{release(){}};},async search(query){calls.search.push(query);return (boxes[path]||[]).filter(m=>{if(query.threadId && m.threadId!==query.threadId)return false;if(query.header && !m.source.toString().includes(query.header['Message-ID']))return false;if(query.or && !/From: (mailer-daemon|postmaster)@/.test(m.source.toString()))return false;if(query.uid){const [a,b]=query.uid.split(':').map(Number);if(m.uid<a || m.uid>b)return false;}return true;}).map(m=>m.uid);},async fetchAll(range,q,options){calls.fetch++;const items=boxes[path]||[];const nums=range.includes(':')?(()=>{const [a,b]=range.split(':').map(Number);return options?.uid?items.filter(m=>m.uid>=a&&m.uid<=b).map(m=>m.uid):items.slice(a-1,b).map(m=>m.uid);})():range.split(',').map(Number);return items.filter(m=>nums.includes(m.uid));},async fetchOne(uid){return (boxes[path]||[]).find(m=>m.uid===uid);}};}
+function mail(uid,from='lead@invalid.test',body='Reply',threadId='555'){return {uid,threadId,envelope:{messageId:'<m'+uid+'@invalid.test>'},flags:new Set(),source:Buffer.from(`From: ${from}\r\nTo: sender@invalid.test\r\nDate: Thu, 19 Nov 2026 12:00:00 +0000\r\nSubject: Client discussion\r\nMessage-ID: <m${uid}@invalid.test>\r\n\r\n${body}`)};}
+function fakeClient(boxes,folders=[{path:'Sent',specialUse:'\\Sent'},{path:'All',specialUse:'\\All'}]){const calls={connect:0,logout:0,fetch:0,search:[],folders:[],moves:[]};let path='INBOX';return {calls,mailbox:null,async connect(){calls.connect++;},async logout(){calls.logout++;},async list(){return folders;},async getMailboxLock(p){path=p;calls.folders.push(p);const items=boxes[p]||[];this.mailbox={exists:items.length,uidValidity:1n,uidNext:(items.at(-1)?.uid || 0)+1};return{release(){}};},async search(query){calls.search.push(query);return (boxes[path]||[]).filter(m=>{if(query.threadId && m.threadId!==query.threadId)return false;if(query.header && !m.source.toString().includes(query.header['Message-ID']))return false;if(query.or && !query.or.some(q=>q.header?m.source.toString().includes(q.header['Message-ID']):/From: (mailer-daemon|postmaster)@/.test(m.source.toString())))return false;if(query.uid){const [a,b]=query.uid.split(':').map(Number);if(m.uid<a || m.uid>b)return false;}return true;}).map(m=>m.uid);},async fetchAll(range,q,options){calls.fetch++;const items=boxes[path]||[];const nums=range.includes(':')?(()=>{const [a,b]=range.split(':').map(Number);return options?.uid?items.filter(m=>m.uid>=a&&m.uid<=b).map(m=>m.uid):items.slice(a-1,b).map(m=>m.uid);})():range.split(',').map(Number);return items.filter(m=>nums.includes(m.uid));},async fetchOne(uid){return (boxes[path]||[]).find(m=>m.uid===uid);}};}
 const checkpoints={inbox:{uid:0},bounces:{uid:0},sent:{uid:0}};
 test('manual sync pool processes 800 accounts with at most 100 in flight and no repeats',async()=>{let active=0,peak=0;const seen=new Set();await runSyncPool(Array.from({length:800},(_,i)=>i),async id=>{active++;peak=Math.max(peak,active);assert.ok(!seen.has(id));seen.add(id);await Promise.resolve();active--;});assert.equal(peak,100);assert.equal(seen.size,800);});
 test('fast reply sync uses one login and does not open Sent unless requested',async()=>{const client=fakeClient({INBOX:[mail(1)],Sent:[mail(2,'sender@invalid.test')]});const data=await fetchAccountMail('sender@invalid.test','local-only',checkpoints,{client});assert.equal(data.incoming.messages.length,1);assert.equal(client.calls.connect,1);assert.equal(client.calls.logout,1);assert.ok(!client.calls.folders.includes('Sent'));const full=fakeClient({INBOX:[mail(1)],Sent:[mail(2,'sender@invalid.test')]});await fetchAccountMail('sender@invalid.test','local-only',checkpoints,{client:full,includeSent:true});assert.ok(full.calls.folders.includes('Sent'));assert.equal(full.calls.connect,1);});
@@ -28,3 +28,107 @@ test('direct Gmail conversation recovers mobile reply missed by newest-25 Sent s
 test('100-message conversation batches respect D1 bindings, deduplicate within a batch, and avoid per-message round trips',async()=>{const db=createTestDb(),s=db.sqlite;try{s.exec("INSERT INTO accounts(id,email,created_at) VALUES('a','sender@invalid.test','2026-01-01');INSERT INTO threads(id,name,email,subject,account_id) VALUES('t','Client','lead@invalid.test','Discussion','a')");let calls=0;const prepare=db.prepare,batch=db.batch;const wrap=st=>({...st,bind:(...args)=>wrap(st.bind(...args)),first:async()=>{calls++;return st.first();},all:async()=>{calls++;return st.all();},run:async()=>{calls++;return st.run();}});db.prepare=sql=>wrap(prepare(sql));db.batch=async statements=>{calls++;return batch(statements);};const messages=Array.from({length:100},(_,i)=>({fromAddress:i%2?'sender@invalid.test':'lead@invalid.test',text:'Body',date:new Date(Date.UTC(2026,10,23,10,i)).toISOString(),messageId:`<batch-${i}>`,externalId:'all:'+i,unread:true}));const first=await mergeConversation(db,{id:'t'},{id:'a',email:'sender@invalid.test'},[...messages,messages.at(-1)]);assert.equal(first.imported,100);assert.ok(calls<=5);calls=0;assert.equal((await mergeConversation(db,{id:'t'},{id:'a',email:'sender@invalid.test'},messages)).imported,0);assert.ok(calls<=4);assert.equal(s.prepare('SELECT COUNT(*) n FROM messages').get().n,100);}finally{s.close();}});
 
 test('external message deduplication uses the existing partial index instead of scanning messages',()=>{const db=createTestDb();try{const query="SELECT id,thread_id FROM messages WHERE external_id<>'' AND external_id=?";const plan=db.sqlite.prepare('EXPLAIN QUERY PLAN '+query).all('account:INBOX:1:1').map(row=>row.detail).join(' ');assert.match(plan,/SEARCH messages USING INDEX idx_messages_external_id/);assert.doesNotMatch(plan,/SCAN messages/);}finally{db.sqlite.close();}});
+
+test('customer sync recovers Inbox replies beyond the existing All Mail cursor and deduplicates folders',async()=>{
+ const shared=mail(8);
+ const client=fakeClient({INBOX:[shared,mail(9)],All:[shared,mail(10,'sender@invalid.test')]});
+ const result=await fetchCustomerMailbox('sender@invalid.test','local-only',{all:{uid:7,uidValidity:'1'}},{client,includeSpam:false});
+ assert.deepEqual(result.messages.map(message=>message.messageId).sort(),['<m10@invalid.test>','<m8@invalid.test>','<m9@invalid.test>']);
+ assert.equal(result.messages.find(message=>message.messageId==='<m8@invalid.test>').inInbox,true);
+ assert.deepEqual(result.folders,{inbox:{uid:9,uidValidity:'1'},all:{uid:10,uidValidity:'1'},sent:{uid:0,uidValidity:'1'}});
+ const next=await fetchCustomerMailbox('sender@invalid.test','local-only',result.folders,{client,includeSpam:false});
+ assert.equal(next.messages.length,0);
+ const arrived=mail(11);
+ const afterArrival=await fetchCustomerMailbox('sender@invalid.test','local-only',result.folders,{client:fakeClient({INBOX:[shared,mail(9),arrived],All:[shared,mail(10,'sender@invalid.test'),arrived]}),includeSpam:false});
+ assert.ok(afterArrival.messages.some(message=>message.messageId==='<m11@invalid.test>'));
+});
+
+test('customer IMAP sync covers Inbox, All Mail, Sent, Spam and Trash with folder-local cursors',async()=>{
+ const incoming=mail(1),sent=mail(2,'sender@invalid.test','Mobile reply'),spam=mail(3),trashed=mail(4);
+ const folders=[{path:'INBOX',specialUse:'\\Inbox'},{path:'All',specialUse:'\\All'},{path:'Sent',specialUse:'\\Sent'},{path:'Spam',specialUse:'\\Junk'},{path:'Trash',specialUse:'\\Trash'}];
+ const client=fakeClient({INBOX:[incoming],All:[incoming,sent],Sent:[sent],Spam:[spam],Trash:[trashed]},folders);
+ const result=await fetchCustomerMailbox('sender@invalid.test','local-only',{}, {client,includeSpam:true});
+ assert.deepEqual(Object.keys(result.folders).sort(),['all','inbox','sent','spam','trash']);
+ assert.deepEqual(client.calls.folders.sort(),['All','INBOX','Sent','Spam','Trash'].sort());
+ assert.equal(result.messages.length,4);
+ assert.equal(result.messages.find(message=>message.messageId==='<m2@invalid.test>').fromAddress,'sender@invalid.test');
+ assert.equal(result.messages.find(message=>message.messageId==='<m1@invalid.test>').inInbox,true);
+ assert.equal(result.messages.find(message=>message.messageId==='<m4@invalid.test>').inTrash,true);
+});
+
+test('manual customer sync recovers a recent reply behind an advanced Inbox cursor',async()=>{
+ const inbox=mail(9);
+ inbox.internalDate=new Date('2026-12-12T09:11:00.000Z');
+ inbox.source=Buffer.from(inbox.source.toString().replace('Subject: Client discussion\r\n','In-Reply-To: <campaign@invalid.test>\r\n'));
+ const client=fakeClient({INBOX:[inbox],All:[inbox]});
+ const saved={inbox:{uid:9,uidValidity:'1'},all:{uid:9,uidValidity:'1'}};
+ const incremental=await fetchCustomerMailbox('sender@invalid.test','local-only',saved,{client,includeSpam:false});
+ assert.equal(incremental.messages.length,0);
+ const repaired=await fetchCustomerMailbox('sender@invalid.test','local-only',saved,{client,includeSpam:false,repairRecent:true});
+ assert.deepEqual(repaired.messages.map(message=>message.messageId),['<m9@invalid.test>']);
+ assert.equal(repaired.messages[0].inInbox,true);
+ assert.equal(repaired.messages[0].subject,'No subject');
+ assert.equal(repaired.messages[0].date,'2026-12-12T09:11:00.000Z');
+ assert.equal(repaired.messages[0].inReplyTo,'<campaign@invalid.test>');
+ assert.deepEqual(repaired.folders,{...saved,sent:{uid:0,uidValidity:'1'}});
+});
+
+test('an IMAP fetch that omits an earlier UID does not advance past the uninspected message',async()=>{
+ const first=mail(8),second=mail(9),third=mail(10);
+ const client=fakeClient({INBOX:[first,second,third],All:[first,second,third]});
+ const fetchAll=client.fetchAll.bind(client);
+ client.fetchAll=async(...args)=>{const items=await fetchAll(...args);return items.filter(item=>item.uid!==9);};
+ const result=await fetchCustomerMailbox('sender@invalid.test','local-only',{inbox:{uid:8,uidValidity:'1'},all:{uid:8,uidValidity:'1'}},{client,includeSpam:false});
+ assert.equal(result.folders.inbox.uid,8);
+ assert.equal(result.folders.all.uid,8);
+ assert.equal(result.hasMore,true);
+});
+
+test('app-password Trash moves every stored conversation message into the provider Trash folder',async()=>{
+ const client=fakeClient({All:[mail(1),mail(2)]},[{path:'All',specialUse:'\\All'},{path:'[Gmail]/Trash',specialUse:'\\Trash'}]);
+ client.messageMove=async(range,destination,options)=>{client.calls.moves.push({range,destination,options});return{uidMap:new Map([[1,101],[2,102]])};};
+ const result=await moveCustomerMailboxThreadToTrash('sender@invalid.test','local-only',['<m1@invalid.test>','<m2@invalid.test>'],{client});
+ assert.deepEqual(result,{confirmed:true,moved:2});assert.deepEqual(client.calls.moves,[{range:'1,2',destination:'[Gmail]/Trash',options:{uid:true}}]);
+});
+
+test('app-password Trash fails explicitly when the provider has no Trash folder',async()=>{
+ const client=fakeClient({All:[mail(1)]});
+ await assert.rejects(moveCustomerMailboxThreadToTrash('sender@invalid.test','local-only',['<m1@invalid.test>'],{client}),/Trash folder is unavailable/);
+ assert.equal(client.calls.moves.length,0);
+});
+
+test('Trash closes a stalled connection and returns a definite failure before dispatch',async()=>{
+ const client=fakeClient({});let closed=0;client.connect=()=>new Promise(()=>{});client.close=()=>{closed++;};
+ await assert.rejects(moveCustomerMailboxThreadToTrash('sender@invalid.test','local-only',['<m1@invalid.test>'],{client,timeoutMs:15}),e=>e.uncertain===false&&/too long/.test(e.message));
+ assert.ok(closed>0);assert.equal(client.calls.moves.length,0);
+});
+
+test('Trash timeout after MOVE is uncertain and does not wait for a hung logout',async()=>{
+ const client=fakeClient({All:[mail(1)]},[{path:'All',specialUse:'\\All'},{path:'Trash',specialUse:'\\Trash'}]);let closed=0;client.close=()=>{closed++;};client.messageMove=()=>new Promise(()=>{});client.logout=()=>new Promise(()=>{});
+ await assert.rejects(moveCustomerMailboxThreadToTrash('sender@invalid.test','local-only',['<m1@invalid.test>'],{client,timeoutMs:15}),e=>e.uncertain===true&&/Sync.*check/.test(e.message));assert.ok(closed>0);
+});
+
+test('confirmed Trash closes immediately without waiting for logout',async()=>{
+ const client=fakeClient({All:[mail(1)]},[{path:'All',specialUse:'\\All'},{path:'Trash',specialUse:'\\Trash'}]);let closed=0;client.close=()=>{closed++;};client.messageMove=async()=>({uidMap:new Map([[1,2]])});client.logout=()=>new Promise(()=>{});
+ const result=await moveCustomerMailboxThreadToTrash('sender@invalid.test','local-only',['<m1@invalid.test>'],{client,timeoutMs:50});assert.equal(result.confirmed,true);assert.ok(closed>0);
+});
+
+test('Gmail thread lookup handles Spam and already-trashed messages without per-message searches',async()=>{
+ const boxes={All:[mail(1)],Spam:[mail(2)],Trash:[mail(3)]};const client=fakeClient(boxes,[{path:'All',specialUse:'\\All'},{path:'Spam',specialUse:'\\Junk'},{path:'Trash',specialUse:'\\Trash'}]);
+ client.messageMove=async(range,destination)=>{client.calls.moves.push({range,destination});return{uidMap:new Map()};};
+ const result=await moveCustomerMailboxThreadToTrash('sender@invalid.test','local-only',['missing-rfc-id'],{client,providerThreadId:'555'});assert.equal(result.moved,2);assert.equal(client.calls.search.length,2);assert.ok(client.calls.search.every(query=>query.threadId==='555'));assert.equal(client.calls.connect,1);
+});
+
+test('retrying an already-trashed Gmail conversation confirms it without another MOVE',async()=>{
+ const client=fakeClient({All:[],Trash:[mail(1)]},[{path:'All',specialUse:'\\All'},{path:'Trash',specialUse:'\\Trash'}]);client.messageMove=()=>assert.fail('already-trashed messages must not move again');
+ const result=await moveCustomerMailboxThreadToTrash('sender@invalid.test','local-only',[],{client,providerThreadId:'555'});assert.deepEqual(result,{confirmed:true,moved:0});
+});
+
+test('stored IDs split between All Mail and Trash are idempotent',async()=>{
+ const client=fakeClient({All:[mail(1)],Trash:[mail(2)]},[{path:'All',specialUse:'\\All'},{path:'Trash',specialUse:'\\Trash'}]);client.messageMove=async(range,destination)=>{client.calls.moves.push({range,destination});return{uidMap:new Map()};};
+ const result=await moveCustomerMailboxThreadToTrash('sender@invalid.test','local-only',['<m1@invalid.test>','<m2@invalid.test>'],{client});assert.equal(result.moved,1);assert.equal(client.calls.moves.length,1);
+});
+
+test('bulk trash session reuses one Gmail authentication for multiple conversations',async()=>{
+ const {createCustomerMailboxTrashSession}=await import('../functions/_lib/gmail.js');const client=fakeClient({All:[mail(1,'one@invalid.test','Reply','555'),mail(2,'two@invalid.test','Reply','777')]},[{path:'All',specialUse:'\\All'},{path:'Trash',specialUse:'\\Trash'}]);let lists=0;const list=client.list;client.list=async()=>{lists++;return list();};client.messageMove=async()=>({uidMap:new Map()});const session=createCustomerMailboxTrashSession('sender@invalid.test','local-only',{client});try{assert.equal((await session.move([],{providerThreadId:'555'})).moved,1);assert.equal((await session.move([],{providerThreadId:'777'})).moved,1);assert.equal(client.calls.connect,1);assert.equal(lists,1);assert.equal(client.calls.search.length,2);}finally{session.close();}
+});

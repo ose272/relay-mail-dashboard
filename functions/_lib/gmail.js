@@ -1,3 +1,4 @@
+import {createGmailTrashSession} from './gmail-trash.js';
 import {extractBounceReports} from '../../src/bounces.mjs';
 import {classifyIncomingReply} from '../../src/reply-classification.mjs';
 import { ImapFlow } from 'imapflow';
@@ -24,8 +25,13 @@ function createImapClient(email, password) {
 }
 
 function createSmtpTransport(email, password) {
+  // Gmail submission should identify the authenticated domain, not Sendar's
+  // web host. The old `sendar.com.de` EHLO name does not match the outbound
+  // SMTP identity and can look like a forged relay to reputation systems.
+  const submissionName = String(email).split('@')[1] || 'localhost';
   return nodemailer.createTransport({
     host: 'smtp.gmail.com',
+    name: submissionName,
     port: 587,
     secure: false,
     requireTLS: true,
@@ -49,6 +55,7 @@ export async function verifyGmailCredentials(email, password) {
   }
 
   const transport = createSmtpTransport(email, password);
+  console.info('Auth SMTP credential length', email, password ? String(password).length : 0);
   try {
     await transport.verify();
     return { imap: true, smtp: true };
@@ -100,7 +107,7 @@ export async function checkGmailHealth(email, password) {
   return { imap: !imapError, smtp: !smtpError, imapError, smtpError };
 }
 
-async function fetchRecentMailbox(email, password, mailboxPath, checkpoint, bouncesOnly = false, sharedClient = null, cache = new Map()) {
+async function fetchRecentMailbox(email, password, mailboxPath, checkpoint, bouncesOnly = false, sharedClient = null, cache = new Map(), {recentOnly = false, customerMailbox = false} = {}) {
   const client = sharedClient || createImapClient(email, password);
   let connected = false;
   try {
@@ -115,12 +122,11 @@ async function fetchRecentMailbox(email, password, mailboxPath, checkpoint, boun
       const total = client.mailbox?.exists ?? 0;
       const uidValidity = String(client.mailbox?.uidValidity ?? 'unknown');
       const latestUid = Math.max(0, (client.mailbox?.uidNext ?? 1) - 1);
+      const savedUid = Number.isSafeInteger(Number(checkpoint.uid)) ? Number(checkpoint.uid) : 0;
       const sameMailbox = checkpoint.uid > 0 && checkpoint.uidValidity === uidValidity;
-      const firstUid = checkpoint.uid + 1;
-      const lastUid = sameMailbox ? Math.min(latestUid, checkpoint.uid + messageLimit) : latestUid;
-      if (sameMailbox && firstUid > latestUid) {
-        return { messages: [], checked: 0, uid: checkpoint.uid, uidValidity, more: false };
-      }
+      const firstUid = customerMailbox ? recentOnly ? Math.max(1, latestUid - messageLimit * 4 + 1) : sameMailbox ? savedUid + 1 : 1 : savedUid + 1;
+      const lastUid = customerMailbox ? recentOnly ? latestUid : Math.min(latestUid, firstUid + messageLimit * 4 - 1) : sameMailbox ? Math.min(latestUid, savedUid + messageLimit) : latestUid;
+      if (firstUid > latestUid) return { messages: [], checked: 0, uid: savedUid, uidValidity, more: false };
       if (!total) return { messages: [], checked: 0, uid: latestUid, uidValidity, more: false };
 
       let bounceUids=[];
@@ -130,13 +136,18 @@ async function fetchRecentMailbox(email, password, mailboxPath, checkpoint, boun
         if(!bounceUids.length)return {messages:[],checked:0,uid:latestUid,uidValidity,more:false};
       }
       let pendingUids=[];
-      if(!bouncesOnly && sameMailbox){
-        const found=await client.search({uid:`${firstUid}:${latestUid}`},{uid:true});
-        pendingUids=(found || []).filter(uid=>uid>=firstUid && uid<=latestUid).sort((a,b)=>a-b);
-        if(!pendingUids.length)return {messages:[],checked:0,uid:latestUid,uidValidity,more:false};
+      if(!bouncesOnly&&(customerMailbox||sameMailbox)){
+        const found=await client.search({uid:`${firstUid}:${lastUid}`},{uid:true});
+        if(found===false||!Array.isArray(found))throw new Error('The mailbox did not return a complete UID search result.');
+        pendingUids=found.filter(uid=>Number.isSafeInteger(uid)&&uid>=firstUid&&uid<=lastUid).sort((a,b)=>a-b);
       }
+      const selectedUids = recentOnly ? pendingUids.slice(-messageLimit) : pendingUids.slice(0,messageLimit);
+      if(!bouncesOnly&&customerMailbox&&!pendingUids.length){
+        return {messages:[],checked:0,uid:recentOnly?savedUid:lastUid,uidValidity,more:!recentOnly&&lastUid<latestUid};
+      }
+      if(!bouncesOnly&&sameMailbox&&!pendingUids.length)return {messages:[],checked:0,uid:latestUid,uidValidity,more:false};
       const firstSequence = Math.max(1, total - messageLimit + 1);
-      const range = bouncesOnly ? bounceUids.slice(0,messageLimit).join(',') : sameMailbox ? pendingUids.slice(0,messageLimit).join(',') : `${firstSequence}:${total}`;
+      const range = bouncesOnly ? bounceUids.slice(0,messageLimit).join(',') : customerMailbox||sameMailbox ? selectedUids.join(',') : `${firstSequence}:${total}`;
       const cached=bouncesOnly?bounceUids.slice(0,messageLimit).map(uid=>cache.get(`${mailboxPath}:${uidValidity}:${uid}`)).filter(Boolean):[];
       const missingRange=bouncesOnly?bounceUids.slice(0,messageLimit).filter(uid=>!cache.has(`${mailboxPath}:${uidValidity}:${uid}`)).join(','):range;
       const fetched = missingRange ? await client.fetchAll(missingRange, {
@@ -145,23 +156,30 @@ async function fetchRecentMailbox(email, password, mailboxPath, checkpoint, boun
         envelope: true,
         internalDate: true,
         flags: true,
+        labels: true,
         source: {maxLength:messageSourceLimit}
-      }, (sameMailbox || bouncesOnly) ? { uid: true } : undefined) : [];
-      const fetchedUid = fetched.reduce((max, item) => Math.max(max, item.uid || 0), 0);
-      const syncUid = bouncesOnly ? Math.max(...bounceUids.slice(0,messageLimit)) : sameMailbox ? Math.max(...pendingUids.slice(0,messageLimit)) : fetchedUid;
+      }, (customerMailbox||sameMailbox||bouncesOnly) ? { uid: true } : undefined) : [];
+      const fetchedByUid = new Map(fetched.map(item => [item.uid, item]));
       const messages = [...cached];
-      for (const item of fetched.reverse()) {
-        if (!item.source) continue;
-        messages.push(await parseMailboxMessage(item,mailboxPath,uidValidity));
+      const inspectedUids=bouncesOnly?bounceUids.slice(0,messageLimit):customerMailbox||sameMailbox?selectedUids:fetched.map(item=>item.uid).sort((a,b)=>a-b);
+      let inspectedUid=recentOnly?savedUid:(customerMailbox&&!pendingUids.length?lastUid:pendingUids.length?pendingUids[0]-1:savedUid);
+      for (const uid of inspectedUids) {
+        const item=fetchedByUid.get(uid)||cache.get(`${mailboxPath}:${uidValidity}:${uid}`);
+        if(!item?.source)break;
+        const parsed=await parseMailboxMessage(item,mailboxPath,uidValidity);
+        messages.push(parsed);
+        inspectedUid=uid;
+        cache.set(`${mailboxPath}:${uidValidity}:${uid}`,parsed);
       }
-      for(const message of messages){const uid=message.externalId.split(':').at(-1);cache.set(`${mailboxPath}:${uidValidity}:${uid}`,message);}
+      const syncUid=bouncesOnly?(inspectedUids.length&&inspectedUid===inspectedUids.at(-1)?inspectedUid:savedUid):recentOnly?savedUid:customerMailbox?inspectedUid:sameMailbox?inspectedUid:messages.reduce((max,message)=>Math.max(max,Number(message.externalId.split(':').at(-1))||0),savedUid);
+      const more=bouncesOnly?bounceUids.length>messageLimit:recentOnly?false:customerMailbox?(inspectedUid<lastUid||pendingUids.length>selectedUids.length||lastUid<latestUid):sameMailbox?pendingUids.length>selectedUids.length:syncUid<latestUid;
       return {
         messages,
         mailboxPath,
-        checked: fetched.length+cached.length,
+        checked: messages.length,
         uid: syncUid,
         uidValidity,
-        more: bouncesOnly ? bounceUids.length>messageLimit : sameMailbox ? pendingUids.length>messageLimit : syncUid < latestUid
+        more
       };
     } finally {
       lock.release();
@@ -183,16 +201,18 @@ export async function fetchRecentSent(email, password, checkpoint) {
   return fetchRecentMailbox(email, password, '', checkpoint);
 }
 
-export async function sendThreadReply({ email, password, to, subject, text, inReplyTo, references, messageId }) {
+export async function sendThreadReply({ email, password, to, subject, text, inReplyTo, references, messageId, unsubscribeUrl }) {
   const transport = createSmtpTransport(email, password);
   try {
     return await transport.sendMail({
       from: email,
+      replyTo: email,
       to,
-      subject,
+      ...(subject ? {subject} : {}),
       text,
       inReplyTo: inReplyTo || undefined,
       references: references.length ? references : undefined,
+      ...(unsubscribeUrl ? {headers:{'List-Unsubscribe':'<'+unsubscribeUrl+'>','List-Unsubscribe-Post':'List-Unsubscribe=One-Click'}} : {}),
       messageId
     });
   } finally {
@@ -200,16 +220,86 @@ export async function sendThreadReply({ email, password, to, subject, text, inRe
   }
 }
 
-export function createCampaignMessageOptions({ email, to, subject, text, messageId, html }) {
-  const options = { from: email, to, text, messageId, html };
+// Shared Sendar account notices use a dedicated service mailbox configured as
+// Pages secrets; customer mailbox credentials are never used for these emails.
+export async function sendAccountNotice({ email, password, to, subject, text, env, requireBrevo = false, useGmail = false }) {
+  const brevoKey = String(env?.BREVO_API_KEY || '').trim();
+  if (!useGmail && brevoKey) {
+    const result = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: { 'api-key': brevoKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sender: { email }, to: [{ email: to }], subject, textContent: text })
+    });
+    if (requireBrevo) {
+      console.info('Brevo verification HTTP status', result.status);
+      if (!result.ok) {
+        const error = await result.json().catch(() => null);
+        const code = [
+          'account_under_validation', 'document_not_found', 'forbidden',
+          'invalid_parameter', 'missing_parameter', 'not_enough_credits',
+          'permission_denied', 'unauthorized'
+        ].includes(error?.code) ? error.code : 'unknown';
+        const message = typeof error?.message === 'string' ? error.message : '';
+        const reasons = [
+          ['transactional sending disabled or pending activation', /(?:smtp|transactional).*(?:not activated|not yet activated|disabled|suspended|not enabled|not been activated|not available|not allowed|validation)/i],
+          ['sender rejected', /sender|from address|from email/i],
+          ['recipient rejected', /recipient|blacklist|blocklist/i],
+          ['sending limit reached', /credit|quota|send limit|daily limit/i],
+          ['IP authorization', /unrecogni[sz]ed ip|ip address|allow.list/i],
+          ['API credential rejected', /api.?key|credential|unauthorized/i],
+          ['required request field missing', /missing|required/i],
+          ['request field invalid', /invalid|malformed/i]
+        ];
+        const reason = reasons.find(([, pattern]) => pattern.test(message))?.[0] || 'unclassified';
+        console.warn('Brevo verification rejection', code, reason);
+        throw new Error('Brevo delivery rejected');
+      }
+    }
+    if (result.ok) return result.json();
+  }
+  if (requireBrevo) throw new Error('Brevo delivery is not configured');
+  const resendKey = String(env?.RESEND_API_KEY || '').trim();
+  if (!useGmail && resendKey) {
+    const result = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${resendKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: email, to: [to], subject, text })
+    });
+    if (!result.ok) throw new Error(`Resend_${result.status}`);
+    return result.json();
+  }
+  const transport = createSmtpTransport(email, password);
+  try {
+    const result = await transport.sendMail({ from: email, to, subject, text });
+    if (useGmail) console.info('Gmail accepted account email');
+    return result;
+  } catch (error) {
+    if (useGmail) {
+      const status = Number.isInteger(error?.responseCode) ? error.responseCode : 'unavailable';
+      console.warn('Gmail account email SMTP status', status);
+    }
+    throw error;
+  } finally {
+    transport.close();
+  }
+}
+
+export function createCampaignMessageOptions({ email, to, subject, text, messageId, html, unsubscribeUrl }) {
+  const options = { from: email, replyTo: email, to, text, messageId, html };
+  if (unsubscribeUrl) {
+    options.headers = {
+      'List-Unsubscribe': `<${unsubscribeUrl}>`,
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click'
+    };
+  }
   if (subject?.trim()) options.subject = subject.trim();
   return options;
 }
 
-export async function sendCampaignMessage({ email, password, to, subject, text, messageId, html }) {
+export async function sendCampaignMessage({ email, password, to, subject, text, messageId, html, unsubscribeUrl }) {
   const transport = createSmtpTransport(email, password);
   try {
-    return await transport.sendMail(createCampaignMessageOptions({ email, to, subject, text, messageId, html }));
+    return await transport.sendMail(createCampaignMessageOptions({ email, to, subject, text, messageId, html, unsubscribeUrl }));
   } finally {
     transport.close();
   }
@@ -239,6 +329,50 @@ export async function fetchAccountMail(email,password,checkpoints,{includeSent=f
  return result;
 }
 
+// Customer inboxes use app passwords. Read Gmail's All Mail and Spam folders
+// with independent UID checkpoints so archived and spam replies are included.
+export async function fetchCustomerMailbox(email,password,checkpoints,{client,createClient=createImapClient,includeSpam=true,repairRecent=false}={}){
+ const current=client||createClient(email,password);let connected=false;
+ try{
+  await current.connect();connected=true;
+  const folders=await current.list();
+  const all=folders.find(folder=>folder.specialUse==='\\All')||folders.find(folder=>/all mail/i.test(folder.name||folder.path||''));
+  const sent=folders.find(folder=>folder.specialUse==='\\Sent')||folders.find(folder=>/^sent(?: mail)?$/i.test(folder.name||folder.path||''));
+  const spam=folders.find(folder=>folder.specialUse==='\\Junk')||folders.find(folder=>/^(spam|junk)$/i.test(folder.name||folder.path||''));
+  const cache=new Map(),results={};
+  const trash=folders.find(folder=>folder.specialUse==='\\Trash')||folders.find(folder=>/^(trash|deleted)$/i.test(folder.name||folder.path||''));
+  const sources=[['inbox','INBOX'],...(all?[['all',all.path]]:[]),...(sent?[['sent',sent.path]]:[]),...(includeSpam&&spam?[['spam',spam.path]]:[]),...(trash?[['trash',trash.path]]:[])];
+  for(const [key,folder] of sources){
+   results[key]=await fetchRecentMailbox(email,password,folder,checkpoints[key]||{uid:0},false,current,cache,{customerMailbox:true});
+  }
+  // Revisit the latest messages without changing the incremental cursor.
+  const repair=[];
+  if(repairRecent){
+   for(const [key,path] of sources){
+    if(!checkpoints[key]?.uid)continue;
+    repair.push(await fetchRecentMailbox(email,password,path,checkpoints[key],false,current,cache,{recentOnly:true,customerMailbox:true}));
+   }
+  }
+  const messagesById=new Map();
+  for(const result of [...repair,...Object.values(results)])for(const message of result.messages){
+   const id=message.messageId||message.externalId;
+   const prior=messagesById.get(id);
+   if(!prior)messagesById.set(id,message);
+  else{if(!prior.providerThreadId&&message.providerThreadId)prior.providerThreadId=message.providerThreadId;prior.inInbox=prior.inInbox||message.inInbox;prior.inTrash=prior.inTrash||message.inTrash;}
+  }
+  const messages=[...messagesById.values()];
+  return {messages,checked:[...Object.values(results),...repair].reduce((total,result)=>total+result.checked,0),folders:Object.fromEntries([...Object.entries(checkpoints),...Object.entries(results).map(([key,result])=>[key,{uid:result.uid,uidValidity:result.uidValidity}])]),hasMore:Object.values(results).some(result=>result.more),folderErrors:{}};
+ }finally{if(connected)await current.logout().catch(()=>{});current.close?.();}
+}
+
+export function createCustomerMailboxTrashSession(email,password,options={}) {
+ return createGmailTrashSession(email,password,{createClient:createImapClient,...options});
+}
+export async function moveCustomerMailboxThreadToTrash(email,password,messageIds,options={}) {
+ const session=createCustomerMailboxTrashSession(email,password,options);
+ try {return await session.move(messageIds,options);} finally {session.close();}
+}
+
 async function parseMailboxMessage(item,mailboxPath,uidValidity){
         const parsed = await simpleParser(item.source, { skipHtml: true, skipImageLinks: true });
         const sender = parsed.from?.value?.[0];
@@ -254,12 +388,14 @@ async function parseMailboxMessage(item,mailboxPath,uidValidity){
           fromAddress,
           replyKind:classifyIncomingReply(parsed),
           toAddresses: [...new Set(recipients)],
-          date: parsed.date?.toISOString() || item.internalDate?.toISOString() || new Date().toISOString(),
+          date: item.internalDate?.toISOString() || parsed.date?.toISOString() || new Date().toISOString(),
           text: (parsed.text || '').slice(0, messageSizeLimit),
           messageId: parsed.messageId || '',
           inReplyTo: parsed.inReplyTo || '',
           references: Array.isArray(parsed.references) ? parsed.references : parsed.references ? [parsed.references] : [],
           bounceReports: mailboxPath==='INBOX' ? extractBounceReports({fromAddress,text:parsed.text || '',attachments:parsed.attachments,inReplyTo:parsed.inReplyTo,references:Array.isArray(parsed.references)?parsed.references:[]}) : [],
+          inInbox:mailboxPath==='INBOX'||Boolean(item.labels?.has('\\Inbox')||item.labels?.has('INBOX')),
+          inTrash:/trash|deleted/i.test(mailboxPath),
           unread: !item.flags?.has('\\Seen')
         };
 }

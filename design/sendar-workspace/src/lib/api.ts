@@ -3,12 +3,15 @@ import type { ConnectedAccount, InboxThread, Lead, ScoutingPlan, SendingState } 
 export class ApiError extends Error { constructor(message: string, public status: number, public code = '') { super(message); } }
 export async function api(path: string, body?: unknown): Promise<any> {
   const fetchOnce=()=>fetch(`/api/${path}`, { credentials: 'same-origin', cache: 'no-store', ...(body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
-  let response:Response;
-  try{response=await fetchOnce();}catch{
-   if(body===undefined){try{await new Promise(resolve=>setTimeout(resolve,500));response=await fetchOnce();}catch{throw new ApiError('Connection interrupted while refreshing. Successfully synced messages are saved; retry when connected.',0,'NETWORK_ERROR');}}
-   else throw new ApiError('Connection interrupted. This request may still be running; wait briefly before retrying sync.',0,'NETWORK_ERROR');
+  let response:Response|undefined,lastError:unknown;
+  for(let attempt=0;attempt<3;attempt++){
+   try{response=await fetchOnce();}catch(error){lastError=error;if(body!==undefined||attempt===2)throw new ApiError(body===undefined?'Connection interrupted while refreshing. Successfully synced messages are saved; retry when connected.':'Connection interrupted. This request may still be running; wait briefly before trying again.',0,'NETWORK_ERROR');await new Promise(resolve=>setTimeout(resolve,300*(attempt+1)));continue;}
+   if(response.ok)break;
+   if(body===undefined&&[502,503,504].includes(response.status)&&attempt<2){await new Promise(resolve=>setTimeout(resolve,300*(attempt+1)));continue;}
+   break;
   }
-  const data = await response.json().catch(() => { throw new ApiError('The server returned an invalid response. Please reload.', response.status); });
+  if(!response)throw lastError instanceof ApiError?lastError:new ApiError('Connection interrupted while refreshing.',0,'NETWORK_ERROR');
+  const data = await response.json().catch(() => { throw new ApiError('The server returned an invalid response. Please reload.', response!.status); });
   if (!response.ok) throw new ApiError(data.error || 'Request failed', response.status, data.code);
   return data;
 }
@@ -19,8 +22,8 @@ export function mapAccount(a: any): ConnectedAccount {
  return { id:a.id, email:a.email, displayName:a.email.split('@')[0], provider:'Google Workspace', status:a.paused ? 'Paused' : a.connection === 'Connected' && !['Warning','Problem','Restricted'].includes(a.healthStatus) ? 'Connected' : 'Needs attention', sentToday:Number(a.used || 0), dailyLimit:Number(a.cap), warmupEnabled:false, deliverabilityScore:0, spfValid:false, dkimValid:false, dmarcValid:false, lastSynced:formatTime(a.lastSyncAt), healthStatus:a.healthStatus || 'Unknown', healthMessage:a.healthMessage || '', connection:a.connection, hasCredentials:!!a.hasCredentials };
 }
 export function mapThread(t: any, accounts: any[]): InboxThread {
- const account = accounts.find(a=>a.id === t.accountId); const latest=t.messages?.at(-1);
- return { id:t.id, historyBeforeUid:t.historyBeforeUid, contactName:t.name || t.email, contactEmail:t.email, company:t.store || '', role:'', accountEmail:account?.email || '', planName:'', subject:t.subject || '(No subject)', snippet:messageTextOnly(latest?.body || ''), timestamp:formatTime(latest?.time), inboundAt:t.inboundAt || [...(t.messages || [])].reverse().find((m:any)=>m.direction==='in')?.time, inboundDay:t.inboundDay || (latest?.direction === 'in' ? lagosDay(latest.time) : ''), unread:!!t.unread, starred:!!t.starred, archived:!!t.archived, tag:t.tag || (t.status === 'Needs reply' ? 'Question' : 'Follow up'), messages:(t.messages || []).map((m:any,i:number)=>({ id:m.id || `${t.id}-${i}`, senderName:m.senderName || (m.direction === 'out' ? account?.email || '' : t.name || t.email), senderEmail:m.senderEmail || (m.direction === 'out' ? account?.email || '' : t.email), isOutbound:m.direction === 'out', body:messageTextOnly(m.body || '') || 'No new message text.', timestamp:formatTime(m.time), sendState:m.sendState })) };
+ const account = accounts.find(a=>a.id === t.accountId); const latest=t.messages?.at(-1); const rawTag=typeof t.tag==='string'?t.tag:''; const tag=['Interested','Question','Follow up','Not now'].includes(rawTag)?rawTag:(t.status === 'Needs reply' ? 'Question' : 'Follow up');
+ return { id:t.id, historyBeforeUid:t.historyBeforeUid, contactName:t.name || t.email, contactEmail:t.email, company:t.store || '', role:'', accountEmail:account?.email || '', planName:'', subject:t.subject || '(No subject)', snippet:messageTextOnly(latest?.body || ''), timestamp:formatTime(latest?.time), inboundAt:t.inboundAt || [...(t.messages || [])].reverse().find((m:any)=>m.direction==='in')?.time, inboundDay:t.inboundDay || (latest?.direction === 'in' ? lagosDay(latest.time) : ''), unread:!!t.unread, starred:!!t.starred, archived:!!t.archived, tag, messages:(t.messages || []).map((m:any,i:number)=>({ id:m.id || `${t.id}-${i}`, senderName:m.senderName || (m.direction === 'out' ? account?.email || '' : t.name || t.email), senderEmail:m.senderEmail || (m.direction === 'out' ? account?.email || '' : t.email), isOutbound:m.direction === 'out', body:messageTextOnly(m.body || '') || 'No new message text.', timestamp:formatTime(m.time), sendState:m.sendState })) };
 }
 export const mapLead = (l:any): Lead => ({ id:l.id, name:l.name || '', email:l.email, company:l.store || '', role:'', listName:'', status:l.status === 'Archived' ? 'Paused' : 'Ready', planName:'Unassigned', lastActivity:'', verified:false });
 export const mapPlan = (t:any): ScoutingPlan => ({ id:t.id, name:t.name, description:t.body, status:t.archivedAt ? 'Paused' : 'Active', scheduleWindow:'Automatic sender allocation', timezone:'Africa/Lagos', senderAccount:'Workspace senders', enrolledCount:0, sentCount:0, replyRate:0, steps:[{id:`${t.id}-1`, stepNumber:1, dayOffset:0, subject:t.subject || '', preview:t.body, replyRate:0}], nextRun:t.archivedAt ? 'Excluded from new sends' : 'Available for new sends' });

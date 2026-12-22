@@ -35,7 +35,8 @@ export async function customerTestSend({request,env,fetcher=fetch}){
   const used=await db.prepare("SELECT COUNT(*) AS total FROM customer_test_deliveries WHERE mailbox_id IN(SELECT id FROM customer_google_mailboxes WHERE google_sub=?) AND status IN('sending','sent','uncertain') AND started_at>?").bind(row.google_sub,cutoff).first();
   const history=legacy?await db.prepare("SELECT COUNT(*) AS total FROM campaign_deliveries WHERE account_id=? AND status IN('sending','sent','uncertain') AND COALESCE(sent_at,started_at)>?").bind(legacy.id,cutoff).first():{total:0};
   const retained=await db.prepare('SELECT COUNT(*) AS total FROM customer_retained_send_usage WHERE sender_hash=? AND used_at>?').bind(await digest(row.email.toLowerCase()),cutoff).first();
-  if(Number(used.total)+Number(history.total)+Number(retained.total)>Math.min(40,row.cap,legacy?.cap??40))return await finish('blocked','SENDER_CAPACITY');
+  const configuredCap=Number(row.cap)||40;const legacyCap=legacy?.cap==null?configuredCap:Number(legacy.cap);
+  if(Number(used.total)+Number(history.total)+Number(retained.total)>Math.min(configuredCap,legacyCap))return await finish('blocked','SENDER_CAPACITY');
   const context='google-mailbox:'+row.workspace_id+':'+row.google_sub;
   let access=Date.parse(row.access_expires_at)>Date.now()+60000?await decryptCredential(context,row.access_ciphertext,env.GOOGLE_OAUTH_ENCRYPTION_KEY):await refreshAccess(env,db,row,fetcher);
   const profile=()=>providerJson(fetcher,'https://gmail.googleapis.com/gmail/v1/users/me/profile',{headers:{Authorization:'Bearer '+access}});

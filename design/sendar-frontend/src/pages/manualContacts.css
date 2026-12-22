@@ -1,0 +1,64 @@
+.campaign-stop-confirm, .scout-tools, .scout-rows li, .scout-rows a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.campaign-stop-confirm, .scout-tools { flex-wrap: wrap; }
+.campaign-stop-confirm .btn { min-height: 40px; margin: 0; }
+.scout-tools { justify-content: space-between; color: var(--muted); }
+.scout-tools small { font-size: 13px; }
+.scout-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 16px 0;
+}
+.scout-filters button {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 30px;
+  display: grid;
+  gap: 2px;
+  padding: 8px 1px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.scout-filters button:hover, .scout-rows li:hover { background: var(--bg); }
+.scout-filters button[aria-pressed=true] {
+  background: var(--tint);
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+.scout-filters i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: #dd8624;
+}
+.scout-filters i[data-state=Pending] { background: var(--green); }
+.scout-rows { list-style: none; padding: 0; margin: 0; }
+.scout-rows li {
+  min-height: 46px;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 46px;
+}
+.scout-number { color: var(--muted); font-variant-numeric: tabular-nums; }
+.scout-rows a, .scout-opened { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.scout-rows a { justify-content: space-between; min-height: 44px; color: var(--primary); }
+.dark .scout-rows a { color: #a8c7ff; }
+.dark .scout-filters i[data-state=Pending] { background: #68dca4; }
+.dark .scout-filters button[aria-pressed=true] { border-color: #a8c7ff; }
+.scout-rows a:hover { text-decoration: underline; }
+.scout-rows svg { flex: none; }
+.scout-opened { color: var(--muted); }
+.scout-rows .btn { height: 32px; padding: 0 10px; }
+.scout-queue :focus-visible, .campaign-stop-cancel:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.scout-queue button:disabled, .campaign-stop-cancel:disabled { opacity: .55; cursor: default; }

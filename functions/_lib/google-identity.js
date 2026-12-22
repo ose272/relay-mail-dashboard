@@ -43,5 +43,8 @@ export async function verifyGoogleIdentity(token,{clientId,nonceHash,fetcher=fet
  // Never coerce arbitrary truthy strings, numbers or missing values to verified.
  const emailVerified=identity.email_verified===true||identity.email_verified==='true';
  if(typeof identity.sub!=='string'||!/^[A-Za-z0-9_-]{1,255}$/.test(identity.sub)||!emailVerified||typeof identity.email!=='string'||identity.email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identity.email))throw Error('Verified Google email is required.');
- return {sub:identity.sub,email:identity.email.toLowerCase()};
+ let picture=null;
+ if(typeof identity.picture==='string'&&identity.picture.length<=2048){try{const candidate=new URL(identity.picture);if(candidate.protocol==='https:'&&!candidate.username&&!candidate.password&&/(^|\.)googleusercontent\.com$/i.test(candidate.hostname))picture=candidate.href;}catch{}}
+ const name=typeof identity.name==='string'?identity.name.replace(/[\r\n\t]+/g,' ').replace(/\s+/g,' ').trim().slice(0,100):'';
+ return {sub:identity.sub,email:identity.email.toLowerCase(),name,picture};
 }

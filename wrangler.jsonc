@@ -2,14 +2,23 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "relay-mail-dashboard",
   "compatibility_date": "2026-11-16",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
   "pages_build_output_dir": "./public",
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "relay-mail-dashboard",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "6889f612-9e3c-4718-a9b3-412da8273b8b",
       "migrations_dir": "migrations"
     }
-  ]
+  ],
+  "vars": {
+    "AUTH_EMAIL_VERIFICATION_REQUIRED": "1",
+    "APP_USAGE_TIER": "paid",
+    "SENDAR_CAMPAIGNS_ENABLED": "1",
+    "CUSTOMER_DB_DRIVER": "d1",
+    "REGISTRATION_OPEN": "1"
+  }
 }

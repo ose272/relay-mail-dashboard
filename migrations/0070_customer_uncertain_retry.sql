@@ -1,0 +1,1 @@
+ALTER TABLE customer_outbox ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0;
