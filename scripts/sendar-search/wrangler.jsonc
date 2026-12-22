@@ -1,0 +1,12 @@
+{
+  "name": "sendar-search-files",
+  "main": "worker.mjs",
+  "account_id": "905e41dce08449ac9c1b6dd8dc6057e3",
+  "compatibility_date": "2026-11-16",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "sendar.com.de/robots.txt", "zone_name": "sendar.com.de" },
+    { "pattern": "sendar.com.de/sitemap.xml", "zone_name": "sendar.com.de" }
+  ]
+}
